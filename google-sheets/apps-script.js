@@ -65,6 +65,10 @@ function snapshotWrite_(ss, jsonText) {
     sh.getRange(row, 2).setValue(jsonText.substr(i, size));
     row++;
   }
+  /* служебный лист: прячем, чтобы не путал (данные пишутся и читаются как раньше) */
+  try {
+    if (!sh.isSheetHidden()) sh.hideSheet();
+  } catch (e) { /* старая версия Apps Script */ }
   return jsonText.length;
 }
 
