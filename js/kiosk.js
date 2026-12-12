@@ -958,10 +958,7 @@
     }
     chip.hidden = false;
     const pending = GS.pending();
-    if (GS.paused && GS.paused()) {
-      chip.className = 'stat-chip';
-      chip.innerHTML = '<span class="live-dot" style="background:#7c8aa3; box-shadow:none; animation:none"></span> Обмен в паузе';
-    } else if (GS.online && !GS.online()) {
+    if (GS.online && !GS.online()) {
       chip.className = 'stat-chip stat-chip--bad';
       chip.innerHTML = '<span class="live-dot" style="background:#ff5c7a"></span> Нет связи с облаком';
     } else if (pending > 0) {
