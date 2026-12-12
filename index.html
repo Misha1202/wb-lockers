@@ -45,37 +45,26 @@
     </div>
   </header>
 
-  <!-- основной экран -->
+  <!-- основной экран: сверху поле ввода, снизу два шкафа рядом -->
   <main class="layout">
-    <section class="panel panel--glow stage-panel" id="stagePanel" aria-live="polite"></section>
-
-    <section class="lockers-panel">
-      <div class="panel lockers-head">
-        <div>
-          <h2 class="lockers-title">КАРТА ХРАНЕНИЯ</h2>
-          <p class="lockers-sub">2 шкафа · 6 ячеек × 2 позиции = 12 по горизонтали · ряды A–G</p>
+    <section class="panel panel--glow control-panel" aria-live="polite">
+      <div class="control-head">
+        <div id="stepsRail"></div>
+        <h1 class="control-title" id="controlTitle">Отсканируйте бейдж сотрудника или ТСД</h1>
+      </div>
+      <form class="control-form" id="formScan" autocomplete="off">
+        <div class="input-wrap" id="wrapScan">
+          <span id="scanIcon"></span>
+          <input class="scan-input" id="inputScan" placeholder="Бейдж сотрудника или ID ТСД" spellcheck="false">
         </div>
-        <div class="grow"></div>
-        <div class="locker-pill" id="capacityPill">168 слотов</div>
-        <div class="locker-pill" id="freePill">свободно —</div>
-      </div>
-
-      <div id="lockersWrap"></div>
-
-      <div class="panel legend">
-        <span class="legend-item"><span class="legend-dot legend-dot--free"></span> пустая ячейка</span>
-        <span class="legend-item"><span class="legend-dot legend-dot--occupied"></span> устройство в шкафу</span>
-        <span class="legend-item"><span class="legend-dot legend-dot--issued"></span> на руках</span>
-        <span class="legend-item"><span class="legend-dot legend-dot--repair"></span> в ремонте</span>
-        <span class="legend-item"><span class="legend-dot legend-dot--mine"></span> закреплено за сотрудником</span>
-      </div>
+        <button class="btn btn--primary" id="btnScanSubmit" type="submit">Продолжить</button>
+      </form>
+      <div class="control-info" id="controlInfo"></div>
+      <div class="control-msg" id="controlMsg"></div>
     </section>
-  </main>
 
-  <footer class="foot">
-    <span id="footInfo">WB Lockers · система выдачи оборудования</span>
-    <span>Данные хранятся локально в браузере (localStorage)</span>
-  </footer>
+    <section class="lockers-row" id="lockersWrap"></section>
+  </main>
 
   <!-- модальные окна -->
   <div class="modal" id="modal" hidden>
@@ -162,7 +151,9 @@
           <button class="btn btn--ghost" type="button" id="shiftAdminBtn">Админ-панель</button>
         </div>
       </form>
-      <div class="hint-box" id="shiftHint" style="margin-top:18px"></div>
+      <div class="hint-box" id="shiftHint" style="margin-top:18px">
+        Отсканируйте бейдж на входе в систему. Если бейдж не проходит — обратитесь к администратору.
+      </div>
     </div>
   </div>
 

@@ -38,7 +38,7 @@
 /* атрибут hidden всегда скрывает элемент (важнее display из классов) */
 [hidden] { display: none !important; }
 
-html, body { margin: 0; padding: 0; min-height: 100%; }
+html, body { margin: 0; padding: 0; height: 100%; }
 
 body {
   background:
@@ -49,7 +49,9 @@ body {
   font-family: var(--font-body);
   font-size: 15px;
   line-height: 1.5;
-  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 ::selection { background: rgba(46, 230, 255, 0.3); }
@@ -164,8 +166,8 @@ body {
 /* ---------- шапка ---------- */
 .topbar {
   position: relative; z-index: 5;
-  display: flex; align-items: center; gap: 18px;
-  padding: 16px clamp(16px, 3vw, 34px);
+  display: flex; align-items: center; gap: 14px;
+  padding: 9px clamp(16px, 3vw, 34px);
 }
 
 .brand { display: flex; align-items: center; gap: 13px; }
@@ -266,23 +268,116 @@ body {
 .seg[data-mode="return"] .seg-pill { transform: translateX(124px); background: linear-gradient(120deg, var(--magenta), var(--violet)); box-shadow: 0 8px 24px rgba(255,61,240,0.4); }
 .seg[data-mode="return"] .seg-btn.is-active { color: #fff; }
 
-/* ---------- макет ---------- */
+/* ---------- макет: один экран без прокруток ---------- */
 .layout {
+  flex: 1;
+  min-height: 0;
   position: relative; z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(340px, 0.85fr) minmax(0, 1.45fr);
-  gap: 22px;
-  padding: 6px clamp(16px, 3vw, 34px) 30px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px clamp(12px, 2vw, 22px) 14px;
 }
 
-.foot {
-  position: relative; z-index: 2;
-  padding: 18px clamp(16px, 3vw, 34px) 30px;
-  color: rgba(143, 166, 198, 0.65);
-  font-size: 12px;
-  display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+/* верхний блок: шаги + единственное поле ввода */
+.control-panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 18px 12px;
 }
+.control-head {
+  display: flex; align-items: center; gap: 16px;
+  flex-wrap: wrap;
+}
+.control-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(15px, 1.5vw, 20px);
+  letter-spacing: 0.02em;
+}
+.control-form { display: flex; gap: 10px; width: 100%; }
+.control-form .input-wrap { flex: 1; }
+.control-form .scan-input { padding: 13px 0; font-size: 16px; }
+
+.control-info { display: flex; flex-direction: column; gap: 8px; }
+.control-msg { min-height: 20px; }
+.msg {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px;
+}
+.msg--hint { color: var(--muted); }
+.msg--error {
+  color: #ffd2da;
+  padding: 7px 12px; border-radius: 11px;
+  background: rgba(255,77,109,0.12);
+  border: 1px solid rgba(255,77,109,0.35);
+}
+
+/* компактная строка сотрудника */
+.emp-strip {
+  display: flex; align-items: center; gap: 11px;
+  padding: 8px 12px; border-radius: 13px;
+  border: 1px solid rgba(120,190,255,0.2);
+  background: linear-gradient(120deg, rgba(46,230,255,0.08), rgba(124,92,255,0.06));
+}
+.emp-strip .emp-meta { flex: 1; min-width: 120px; }
+
+/* компактная строка цели */
+.target-strip {
+  display: flex; align-items: center; gap: 13px;
+  padding: 8px 13px; border-radius: 13px;
+  border: 1px solid rgba(255,61,240,0.35);
+  background: rgba(255,61,240,0.08);
+}
+.target-strip.is-return {
+  border-color: rgba(255,194,77,0.4);
+  background: rgba(255,194,77,0.08);
+}
+.target-mini { display: flex; align-items: baseline; gap: 9px; }
+.target-minilock {
+  font-family: var(--font-display); font-size: 10.5px; letter-spacing: 0.14em;
+  color: var(--magenta);
+  border: 1px solid rgba(255,61,240,0.4); border-radius: 999px;
+  padding: 3px 9px;
+}
+.target-minicode { font-family: var(--font-display); font-size: 30px; line-height: 1; letter-spacing: 0.02em; }
+.target-minicode .accent { color: var(--cyan); margin-left: 4px; }
+.target-strip.is-return .target-minilock { color: var(--amber); border-color: rgba(255,194,77,0.45); }
+.target-desc { flex: 1; min-width: 0; }
+.target-dmodel { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.target-dmodel .ic { color: var(--cyan); }
+.target-dmeta { color: var(--muted); font-size: 11.5px; }
+
+/* нижняя часть: два шкафа рядом */
+.lockers-row {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.lockers-row .locker {
+  display: flex; flex-direction: column;
+  min-width: 0; min-height: 0;
+  padding: 11px 13px 13px;
+}
+.lockers-row .locker-head { margin-bottom: 8px; }
+.lockers-row .grid-wrap {
+  flex: 1; min-height: 0;
+  display: grid; place-items: center;
+  overflow: hidden;
+}
+.lockers-row .grid {
+  width: 100%; height: 100%;
+  min-width: 0;
+  grid-template-columns: 20px repeat(12, minmax(0, 1fr));
+  grid-template-rows: 15px repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.lockers-row .cell { width: 100%; height: 100%; aspect-ratio: auto; }
+.lockers-row .cell:hover { transform: none; z-index: 3; }
 
 /* ---------- панель шагов (stage) ---------- */
 .stage-panel { padding: clamp(20px, 2.4vw, 30px); min-height: 620px; display: flex; flex-direction: column; }
@@ -1062,8 +1157,6 @@ body {
 
 /* ---------- адаптивность ---------- */
 @media (max-width: 1180px) {
-  .layout { grid-template-columns: 1fr; }
-  .stage-panel { min-height: 0; }
   .split { grid-template-columns: 1fr; }
 }
 
