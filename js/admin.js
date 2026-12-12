@@ -1372,11 +1372,17 @@
       '<option value="0"' + (!c.syncInventory ? ' selected' : '') + '>Нет</option></select></div>' +
       '<div class="field" style="justify-content:flex-end"><button class="btn btn--primary" type="submit">' + ICONS.get('save', 17) + ' Сохранить</button></div>' +
       '</form>' +
-      '<div class="form-row" style="margin-top:14px">' +
+      '<div class="form-row" style="margin-top:10px">' +
       '<button class="btn btn--ghost" data-act="gs-ping">' + ICONS.get('zap', 17) + ' Проверить связь</button>' +
       '<button class="btn btn--primary" data-act="gs-sync">' + ICONS.get('refresh', 17) + ' Синхронизировать справочник</button>' +
       '</div>' +
-      '<div class="hint-box" style="margin-top:14px">' + ICONS.get('info', 15) + ' В очереди на отправку: <b>' + GS.pending() + '</b><br>' + status + '</div>' +
+      '<div class="form-row" style="margin-top:10px">' +
+      '<button class="btn btn--primary" data-act="gs-publish">' + ICONS.get('upload', 17) + ' Опубликовать в облако</button>' +
+      '<button class="btn btn--ghost" data-act="gs-pull">' + ICONS.get('download', 17) + ' Загрузить с других ПК</button>' +
+      '</div>' +
+      '<div class="hint-box" style="margin-top:14px">' + ICONS.get('info', 15) +
+      ' <b>База общая между ПК.</b> Изменения публикуются в таблицу автоматически, а этот ПК раз в 30 секунд подтягивает изменения с других компьютеров. ' +
+      'В очереди на отправку: <b>' + GS.pending() + '</b><br>' + status + '</div>' +
       '</div>' +
       '<div class="card">' +
       '<h3 class="card-title">' + ICONS.get('info', 18) + ' Настройка за 5 минут</h3>' +
@@ -1558,6 +1564,34 @@
             })
             .catch((err) => {
               UI.toast('Ошибка синхронизации', err.message, true);
+              renderTab();
+            });
+        } else if (act === 'gs-pull') {
+          GS.pull()
+            .then((remote) => {
+              if (!remote) {
+                UI.toast('В облаке пока нет данных', 'Сначала опубликуйте базу хотя бы с одного ПК', true);
+                renderTab();
+                return;
+              }
+              const m = WB.mergeRemote(remote);
+              UI.toast('Загружено с других ПК', 'Новых записей: ' + m.added + ', обновлено: ' + m.updated);
+              renderTab();
+            })
+            .catch((err) => {
+              UI.toast('Ошибка загрузки', err.message, true);
+            });
+        } else if (act === 'gs-publish') {
+          UI.toast('Публикация...', 'Сверяем данные между ПК и выгружаем в таблицу');
+          GS.publish()
+            .then((m) => {
+              UI.toast('Опубликовано', m && (m.added || m.updated)
+                ? 'Заодно подтянули изменений: ' + (m.added + m.updated) + ' — теперь база одинаковая'
+                : 'Данные видны на других ПК');
+              renderTab();
+            })
+            .catch((err) => {
+              UI.toast('Ошибка публикации', err.message, true);
               renderTab();
             });
         } else if (act === 'gs-copy') {
@@ -1810,6 +1844,24 @@
   document.addEventListener('DOMContentLoaded', () => {
     $('btnAdmin').addEventListener('click', openAdmin);
     $('btnAdminHome').addEventListener('click', closeAdmin);
+
+    /* общая база между ПК: при старте и периодически забираем изменения из облака */
+    if (window.GS) {
+      const pullOnce = () => {
+        GS.pull()
+          .then((remote) => {
+            if (remote) {
+              const merged = WB.mergeRemote(remote);
+              if (merged.ok && (merged.added || merged.updated)) {
+                UI.toast('Синхронизация', 'Подтянуто изменений с других ПК: ' + (merged.added + merged.updated));
+              }
+            }
+          })
+          .catch(() => {});
+      };
+      setTimeout(pullOnce, 800);
+      setInterval(pullOnce, 30000);
+    }
 
     /* единая идентичность окна: панель следует за сменой */
     window.addEventListener('wb:shift', (ev) => {

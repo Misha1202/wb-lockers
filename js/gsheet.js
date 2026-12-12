@@ -187,7 +187,66 @@
     ];
   }
 
-  /* полная выгрузка справочника «где что и у кого» */
+  /* ------------------ обмен между ПК через облако ------------------ */
+  let publishing = false;
+  let suppressAuto = false;
+  let autoTimer = null;
+
+  /* загрузить состояние из облака */
+  async function pull() {
+    const text = await post({ action: 'pull' });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      parsed = null;
+    }
+    if (!parsed) return null;
+    const st = parsed.state;
+    if (!st) return null;
+    if (typeof st === 'string') {
+      try {
+        return JSON.parse(st);
+      } catch (e) {
+        return null;
+      }
+    }
+    return st;
+  }
+
+  /* забрать чужие изменения и опубликовать свои */
+  async function publish() {
+    if (!enabled()) throw new Error('Интеграция не включена или не задан URL');
+    if (publishing) return null;
+    publishing = true;
+    try {
+      let merged = { added: 0, updated: 0 };
+      suppressAuto = true;
+      try {
+        const remote = await pull();
+        if (remote) merged = WB.mergeRemote(remote);
+      } catch (e) {
+        /* облако暂时 недоступно — публикуем как есть */
+      } finally {
+        suppressAuto = false;
+      }
+      await syncInventory();
+      return merged;
+    } finally {
+      publishing = false;
+    }
+  }
+
+  /* автопубликация при изменениях (не чаще чем раз в ~1.5 с) */
+  function schedulePublish() {
+    if (suppressAuto || publishing || !enabled()) return;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(function () {
+      publish().catch(function () { /* попробуем при следующем изменении */ });
+    }, 1500);
+  }
+
+  /* полная выгрузка справочника «где что и у кого» + снимок состояния */
   async function syncInventory() {
     const c = cfg();
     if (!enabled()) throw new Error('Интеграция не включена или не задан URL');
@@ -204,11 +263,18 @@
             .slice()
             .sort(function (a, b) { return new Date(b.out) - new Date(a.out); })
             .map(rowFromSession)
-        )
+        ),
+      users: [ ['ID бейджа', 'ФИО', 'Роль'] ].concat(
+        WB.state.users.map(function (u) {
+          return [u.id, u.name, WB.roleLabel(u.role)];
+        })
+      ),
+      /* снимок состояния — чтобы другие ПК видели данные один в один */
+      state: WB.serialize()
     };
     const text = await post(payload);
     c.lastSync = WB.nowIso();
-    c.lastResult = 'Справочник синхронизирован: устройств ' + WB.state.devices.length + ', сотрудников ' + WB.state.employees.length +
+    c.lastResult = 'Опубликовано: устройств ' + WB.state.devices.length + ', сотрудников ' + WB.state.employees.length +
       ', операций ' + WB.state.sessions.length;
     WB.save();
     return text;
@@ -230,7 +296,12 @@
     flush: flush,
     logEntry: logEntry,
     syncInventory: syncInventory,
+    publish: publish,
+    pull: pull,
     test: test
   };
   global.WB_LOG_SINK = logEntry;
+
+  /* любое изменение в базе автоматически публикуется в облако */
+  WB.subscribe(schedulePublish);
 })(window);

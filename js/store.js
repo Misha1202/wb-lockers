@@ -74,6 +74,27 @@
     return String(v == null ? '' : v).trim();
   }
 
+  /* отметка времени записи: для слияния состояний с разных ПК */
+  function stamp() {
+    return Date.now();
+  }
+
+  function touch(obj) {
+    obj = obj || {};
+    obj.updatedAt = Math.max(stamp(), Number(obj.updatedAt) || 0);
+    return obj.updatedAt;
+  }
+
+  function recency(obj) {
+    if (!obj) return 0;
+    const v = obj.updatedAt || obj.createdAt;
+    if (v === undefined || v === null || v === '') return 0;
+    const n = Number(v);
+    if (!isNaN(n) && String(v).trim() !== '') return n;
+    const t = Date.parse(v);
+    return isNaN(t) ? 0 : t;
+  }
+
   function normUp(v) {
     return norm(v).toUpperCase();
   }
@@ -438,6 +459,7 @@
     if (prevStatus === 'issued' && dev.status !== 'issued' && ses) {
       ses.in = nowT;
       ses.inBy = actor();
+      ses.updatedAt = nowT;
     }
     if (dev.status === 'issued' && prevStatus !== 'issued' && !ses) {
       state.sessions.unshift({
@@ -447,7 +469,8 @@
         out: nowT,
         outBy: actor(),
         in: null,
-        inBy: null
+        inBy: null,
+        updatedAt: nowT
       });
       dev.issuedAt = nowT;
       dev.dueAt = addDays(nowT, state.settings.rotationDays || 30);
@@ -546,7 +569,8 @@
       out: nowT,
       outBy: actor(),
       in: null,
-      inBy: null
+      inBy: null,
+      updatedAt: nowT
     });
 
     addLog('issue', 'Выдача ' + dev.model + ' (' + dev.id + ') сотруднику ' + emp.id + ' · ' + emp.name + ' — ячейка ' + dev.locker + ' / ' + cellText(dev.row, dev.col), dev.id, emp.id);
@@ -569,6 +593,7 @@
     if (ses) {
       ses.in = nowT;
       ses.inBy = actor();
+      ses.updatedAt = nowT;
     }
 
     addLog('return', 'Возврат ' + dev.model + ' (' + dev.id + ') в ячейку ' + dev.locker + ' / ' + cellText(dev.row, dev.col), dev.id, dev.employeeId);
@@ -595,6 +620,7 @@
     if (ses) {
       ses.in = nowT;
       ses.inBy = actor();
+      ses.updatedAt = nowT;
     }
 
     addLog('seize', 'Изъято устройство ' + dev.model + ' (' + dev.id + ') из ячейки ' + from +
@@ -639,6 +665,7 @@
     emp.name = name;
     emp.role = norm(data.role) || '';
     emp.team = norm(data.team) || '';
+    emp.updatedAt = nowIso();
     addLog(existing ? 'edit' : 'add', (existing ? 'Изменён сотрудник ' : 'Добавлен сотрудник ') + emp.id + ' · ' + emp.name, '—', emp.id);
     save();
     return { ok: true, employee: emp };
@@ -731,6 +758,7 @@
     }
     u.name = name;
     u.role = ROLES[data.role] ? data.role : 'user';
+    u.updatedAt = nowIso();
     addLog(existing ? 'edit' : 'add', (existing ? 'Изменён доступ ' : 'Добавлен доступ ') + u.id + ' · ' + u.name + ' — ' + roleLabel(u.role), '—', '—');
     save();
     return { ok: true, user: u };
@@ -744,6 +772,7 @@
     if (u.role === role) return { ok: false, errors: ['Роль уже установлена'] };
     const from = roleLabel(u.role);
     u.role = role;
+    u.updatedAt = nowIso();
     addLog('admin', 'Смена роли: ' + u.name + ' (' + u.id + ') — ' + from + ' → ' + roleLabel(role), '—', '—');
     save();
     return { ok: true, user: u };
@@ -901,6 +930,54 @@
       });
     return ranked[0].dev;
   }
+  /* ------------------ слияние состояний с других ПК ------------------ */
+  /* Облако общее: кто-то добавил ТСД на другом ПК — здесь должно появиться.
+     Правило: по каждой записи побеждает более свежая (updatedAt), пропавшие
+     записи не удаляются (расхождения досылаются обратно при публикации). */
+  function mergeById(localList, remoteList, idKey) {
+    const map = {};
+    localList.forEach(function (r) {
+      map[r[idKey]] = r;
+    });
+    let added = 0;
+    let updated = 0;
+    (remoteList || []).forEach(function (r) {
+      if (!r || !r[idKey]) return;
+      const cur = map[r[idKey]];
+      if (!cur) {
+        map[r[idKey]] = r;
+        localList.push(r);
+        added += 1;
+        return;
+      }
+      if (recency(r) > recency(cur)) {
+        const idx = localList.indexOf(cur);
+        if (idx > -1) localList[idx] = r;
+        updated += 1;
+      }
+    });
+    return { added: added, updated: updated };
+  }
+
+  function mergeRemote(remote) {
+    if (!remote || typeof remote !== 'object') return { ok: false, added: 0, updated: 0 };
+    let added = 0;
+    let updated = 0;
+    const r1 = mergeById(state.devices, remote.devices, 'id');
+    const r2 = mergeById(state.employees, remote.employees, 'id');
+    const r3 = mergeById(state.sessions, remote.sessions, 'id');
+    const r4 = mergeById(state.users, remote.users, 'id');
+    added = r1.added + r2.added + r3.added + r4.added;
+    updated = r1.updated + r2.updated + r3.updated + r4.updated;
+    save();
+    return { ok: true, added: added, updated: updated };
+  }
+
+  /* снимок состояния для обмена между ПК */
+  function serialize() {
+    return JSON.parse(JSON.stringify(state));
+  }
+
   /* ------------------ массовые операции ------------------ */
   /* список строк: "ID" или "ID;Модель;Тип" */
   function bulkLoad(listText, defaults) {
@@ -1160,6 +1237,8 @@
     seizeLocker: seizeLocker,
     lastUsedAt: lastUsedAt,
     pickDeviceFor: pickDeviceFor,
+    mergeRemote: mergeRemote,
+    serialize: serialize,
     isAdmin: isAdminUser,
     updateSettings: updateSettings,
     rotate: rotate,

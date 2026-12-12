@@ -1,6 +1,9 @@
 /* ============================================================
-   WB Lockers — Google Apps Script для Google Таблицы (v2)
+   WB Lockers — Google Apps Script для Google Таблицы (v3)
    ------------------------------------------------------------
+   Общая база для нескольких ПК: состояние хранится в таблице и
+   обменивается между рабочими местами.
+
    Подключение:
    1. Откройте Google Таблицу → Расширения → Apps Script.
    2. Полностью замените код этим файлом и сохраните (Ctrl+S).
@@ -10,17 +13,23 @@
    4. Deploy → New deployment (если ещё нет) → Web app:
         Execute as:      Me
         Who has access:  Anyone
-      URL вида https://script.google.com/macros/s/.../exec
-      вставьте в WB Lockers → «Google Таблицы».
 
    Листы, которые создаёт скрипт:
      • «Журнал»     — каждая операция (append-only);
      • «Устройства» — справочник «где что лежит»;
-     • «Сотрудники» — кто чем владеет.
+     • «Сотрудники» — кто чем владеет;
+     • «Пользователи» — реестр доступов (роли);
+     • «Операции»   — пары «получено / сдано»;
+     • «Состояние»  — снимок базы для обмена между ПК (технический).
 
-   Скрипт устойчив к ручным запускам: если doPost вызван кнопкой
-   «Выполнить» (без объекта события e), он не падает, а пишет
-   тестовую строку в журнал.
+   Формат вызова (POST, JSON):
+     { action: 'sync',  devices:[...], employees:[...], sessions:[...],
+       users:[...], state:{...} }   — публикация снимка + рисование листов
+     { action: 'pull' }             — ответ { ok:true, state:{...} }
+     { action: 'log',   rows:[...] } — добавить строки в «Журнал»
+     { action: 'ping' }             — проверка связи
+
+   Скрипт устойчив к ручным запускам: без объекта события не падает.
    ============================================================ */
 
 function json_(obj) {
@@ -41,12 +50,45 @@ function logSheet_(ss) {
   return sh;
 }
 
-/* POST от WB Lockers: { action: 'log' | 'sync' | 'ping', ... } */
+/* ---- снимок состояния для обмена между ПК (кратим по 45 000 символов) ---- */
+function stateSheet_(ss) {
+  return ss.getSheetByName('Состояние') || ss.insertSheet('Состояние');
+}
+
+function snapshotWrite_(ss, jsonText) {
+  const sh = stateSheet_(ss);
+  sh.clear();
+  const size = 45000;
+  let row = 1;
+  for (let i = 0; i < jsonText.length; i += size) {
+    sh.getRange(row, 1).setValue(row);
+    sh.getRange(row, 2).setValue(jsonText.substr(i, size));
+    row++;
+  }
+  return jsonText.length;
+}
+
+function snapshotRead_(ss) {
+  const sh = stateSheet_(ss);
+  const last = sh.getLastRow();
+  if (!last) return null;
+  const vals = sh.getRange(1, 2, last, 1).getValues();
+  return vals.map(function (r) { return String(r[0] || ''); }).join('');
+}
+
+function writeTable_(ss, name, rows) {
+  const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  sh.clear();
+  (rows || []).forEach(function (r) { sh.appendRow(r); });
+  if (rows && rows.length) sh.setFrozenRows(1);
+  return sh;
+}
+
 function doPost(e) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    /* ручной запуск из редактора — объект события отсутствует */
+    /* ручной запуск из редактора — объекта события нет */
     if (!e || !e.postData) {
       logSheet_(ss).appendRow([
         new Date(), 'Тестовый запуск', '—', '—', '—', '—', '—', '—',
@@ -57,46 +99,43 @@ function doPost(e) {
 
     const data = JSON.parse(e.postData.contents || '{}');
 
-    if (data.action === 'log') {
-      /* журнал операций */
+    if (data.action === 'sync') {
+      /* публикация: снимок состояния + читаемые листы */
+      if (data.devices) writeTable_(ss, 'Устройства', data.devices);
+      if (data.employees) writeTable_(ss, 'Сотрудники', data.employees);
+      if (data.sessions) writeTable_(ss, 'Операции', data.sessions);
+      if (data.users) writeTable_(ss, 'Пользователи', data.users);
+      let snapshot = 0;
+      if (data.state !== undefined) {
+        snapshot = snapshotWrite_(ss, typeof data.state === 'string' ? data.state : JSON.stringify(data.state));
+      }
+      return json_({ ok: true, ts: new Date().toISOString(), snapshot: snapshot });
+
+    } else if (data.action === 'pull') {
+      /* другой ПК забирает общее состояние */
+      const raw = snapshotRead_(ss);
+      return json_({ ok: true, ts: new Date().toISOString(), state: raw ? JSON.parse(raw) : null });
+
+    } else if (data.action === 'log') {
       const sh = logSheet_(ss);
       (data.rows || []).forEach(function (row) {
         sh.appendRow((row || []).map(function (v) {
           return v === undefined || v === null ? '' : v;
         }));
       });
-
-    } else if (data.action === 'sync') {
-      /* полный справочник «где что и у кого» */
-      const dev = ss.getSheetByName('Устройства') || ss.insertSheet('Устройства');
-      dev.clear();
-      (data.devices || []).forEach(function (row) { dev.appendRow(row); });
-      dev.setFrozenRows(1);
-
-      const emp = ss.getSheetByName('Сотрудники') || ss.insertSheet('Сотрудники');
-      emp.clear();
-      (data.employees || []).forEach(function (row) { emp.appendRow(row); });
-      emp.setFrozenRows(1);
-
-      /* кто какое устройство получил и когда сдал */
-      if (data.sessions) {
-        const ops = ss.getSheetByName('Операции') || ss.insertSheet('Операции');
-        ops.clear();
-        data.sessions.forEach(function (row) { ops.appendRow(row); });
-        ops.setFrozenRows(1);
-      }
+      return json_({ ok: true, ts: new Date().toISOString() });
 
     } else if (data.action === 'ping') {
       logSheet_(ss).appendRow([
         new Date(), 'Проверка связи', '—', '—', '—', '—', '—', '—',
         'WB Lockers', 'Таблица подключена к системе учёта'
       ]);
+      return json_({ ok: true, ts: new Date().toISOString() });
     }
 
     return json_({ ok: true, ts: new Date().toISOString() });
 
   } catch (err) {
-    /* ошибки не роняем молча — пишем в журнал и отвечаем ok:false */
     try {
       const ss = SpreadsheetApp.getActiveSpreadsheet();
       logSheet_(ss).appendRow([
@@ -109,5 +148,5 @@ function doPost(e) {
 }
 
 function doGet() {
-  return json_({ ok: true, service: 'WB Lockers' });
+  return json_({ ok: true, service: 'WB Lockers', version: 3 });
 }
