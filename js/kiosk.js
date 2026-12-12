@@ -441,13 +441,13 @@
   /* ------------------ рендер блока управления ------------------ */
   function render() {
     const step = flow.step;
-    const activeStep = step === 'scan' || step === 'no-devices' ? 0 : step === 'take' || step === 'return' || step === 'info' || step === 'blocked' ? 1 : 2;
+    const activeStep = step === 'scan' ? 0 : step === 'take' || step === 'return' || step === 'info' || step === 'blocked' || step === 'take-any' ? 1 : 2;
 
     $('stepsRail').innerHTML = stepsRailHtml(activeStep);
 
     const titles = {
       scan: 'Отсканируйте <span class="grad">бейдж сотрудника или ТСД</span>',
-      'no-devices': 'Нет доступных устройств',
+      'take-any': 'Отсканируйте <span class="grad">ТСД, который выдаёте</span>',
       blocked: 'Второй ТСД получить нельзя — сначала сдайте первый',
       take: 'Возьмите устройство и <span class="grad">отсканируйте его</span>',
       return: 'Положите устройство в ячейку и <span class="grad">подтвердите сканом</span>',
@@ -457,7 +457,7 @@
 
     const placeholders = {
       scan: 'Бейдж сотрудника или ID ТСД',
-      'no-devices': 'Бейдж сотрудника или ID ТСД',
+      'take-any': 'ID ТСД для выдачи',
       blocked: 'Сканируйте ТСД, чтобы сдать его',
       take: 'Сканируйте ID устройства для подтверждения',
       return: 'Сканируйте ТСД ещё раз для подтверждения сдачи',
@@ -472,17 +472,18 @@
     $('controlMsg').innerHTML = flow.error
       ? '<div class="msg msg--error">' + ICONS.get('warn', 15) + ' ' + esc(flow.error) + '</div>'
       : '<div class="msg msg--hint">' + ICONS.get('info', 15) +
-        (step === 'scan' ? ' Одно поле для всех операций: выдача, сдача, проверка — просто сканируйте' :
+        (step === 'scan' ? ' Одно поле для всех операций: выдача, сдача, проверка — просто сканируйте. Любой бейдж подойдёт, сотрудник не обязан быть в системе' :
+         step === 'take-any' ? ' Можно выдать любой ТСД из шкафа — просто отсканируйте его' :
          step === 'take' ? ' Если в руках не то устройство — сканируйте нужное' :
          step === 'return' ? ' Можно подтвердить кнопкой «Устройство сдано»' : '') +
         '</div>';
 
-    /* кнопки в разных режимах используются как «дополнение», поле всегда одно */
+    /* единственный сабмит: подпись меняется по шагу */
     const submitBtn = $('btnScanSubmit');
     if (submitBtn) {
       submitBtn.innerHTML =
-        step === 'take' ? ICONS.get('check', 16) + ' Подтвердить' :
-        step === 'return' ? ICONS.get('check', 16) + ' Подтвердить' :
+        step === 'take' || step === 'return' ? ICONS.get('check', 16) + ' Подтвердить' :
+        step === 'take-any' ? ICONS.get('check', 16) + ' Выдать' :
         ICONS.get('arrow', 16) + ' Продолжить';
     }
 
@@ -554,15 +555,29 @@
   }
 
   /* ------------------ сценарии ------------------ */
+  /* сотрудник не обязан быть в системе: карточка создаётся по бейджу на лету */
+  function ensureEmployee(id) {
+    const existing = WB.employeeById(id);
+    if (existing) return existing;
+    const res = WB.upsertEmployee({
+      id: id,
+      name: 'Сотрудник ' + id,
+      role: 'Сотрудник склада',
+      team: ''
+    });
+    return res.ok ? res.employee : null;
+  }
+
   function onScan(value) {
-    const emp = WB.employeeById(value);
-    if (emp) {
-      startIssue(emp);
-      return true;
-    }
     const dev = WB.deviceById(value);
     if (dev) {
       startDeviceFlow(dev);
+      return true;
+    }
+    /* любой другой бейдж — это сотрудник (создаётся автоматически) */
+    const emp = ensureEmployee(value);
+    if (emp) {
+      startIssue(emp);
       return true;
     }
     return false;
@@ -571,13 +586,6 @@
   function startIssue(emp) {
     flow.employee = emp;
     const devices = WB.devicesOfEmployee(emp.id);
-
-    if (!devices.length) {
-      flow.device = null;
-      flow.step = 'no-devices';
-      render();
-      return;
-    }
 
     /* правило: один сотрудник — одно ТСД */
     const held = WB.heldDeviceOf(emp.id);
@@ -590,8 +598,9 @@
 
     const free = devices.filter((d) => d.status === 'in_stock');
     if (!free.length) {
+      /* закреплённых устройств нет — выдаём любой ТСД из шкафа */
       flow.device = null;
-      flow.step = 'no-devices';
+      flow.step = 'take-any';
       render();
       return;
     }
@@ -710,6 +719,39 @@
     flow.error = '';
 
     const step = flow.step;
+
+    /* выдача любому бейджу: скан любого доступного ТСД = сразу выдача */
+    if (step === 'take-any') {
+      const dev = WB.deviceById(value);
+      input.value = '';
+      if (!dev) {
+        fail('Устройство с ID «' + value + '» не найдено в базе');
+        return;
+      }
+      if (dev.status === 'issued') {
+        const holder = WB.employeeById(dev.employeeId);
+        fail(dev.id + ' уже на руках' + (holder ? ': ' + holder.name : '') + ' — сначала сдача');
+        return;
+      }
+      if (dev.status !== 'in_stock') {
+        fail(dev.id + ' недоступно для выдачи: ' + WB.STATUS[dev.status].label);
+        return;
+      }
+      const res = WB.issueDevice(dev.id, flow.employee.id);
+      if (!res.ok) {
+        fail(res.errors.join('. '));
+        return;
+      }
+      flow.device = dev;
+      render();
+      showSuccess({
+        title: 'Устройство выдано',
+        sub: dev.model + ' · ' + dev.id + '<br>Взято из ячейки ' + WB.cellText(dev.row, dev.col) + ' (Шкаф ' + dev.locker + ')<br>' +
+          'Сотрудник: ' + esc(flow.employee.name) + ' · ID ' + esc(flow.employee.id) + '<br>Ротация: ' + WB.fmtDate(dev.dueAt),
+        btnText: 'Новый скан'
+      });
+      return;
+    }
 
     if (step === 'take' || step === 'return') {
       const dev = WB.deviceById(value);

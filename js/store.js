@@ -275,11 +275,17 @@
 
   function employeeById(id) {
     const key = normUp(id);
-    return (
+    const found =
       state.employees.find(function (e) {
         return normUp(e.id) === key;
-      }) || null
-    );
+      }) || null;
+    if (found) return found;
+    /* бейдж пользователя Хаба тоже подходит для выдачи: карточка на лету */
+    const u = userById(key);
+    if (u) {
+      return { id: u.id, name: u.name, role: 'Пользователь Хаба', team: 'Хаб', synthetic: true, createdAt: u.createdAt };
+    }
+    return null;
   }
 
   function deviceAt(locker, row, col) {
@@ -301,10 +307,12 @@
     );
   }
 
-  function sessionsOf(what) {
+  function sessionsOf(what, kind) {
     const key = normUp(what);
     return state.sessions
       .filter(function (s) {
+        if (kind === 'device') return normUp(s.deviceId) === key;
+        if (kind === 'employee') return normUp(s.employeeId) === key;
         return normUp(s.deviceId) === key || normUp(s.employeeId) === key;
       })
       .slice()
@@ -798,7 +806,7 @@
   function deviceStats(id) {
     const dev = deviceById(id);
     if (!dev) return null;
-    const ops = sessionsOf(dev.id);
+    const ops = sessionsOf(dev.id, 'device');
     let hours = 0;
     ops.forEach(function (o) {
       hours += hoursBetween(o.out, o.in);
@@ -816,9 +824,30 @@
 
   /* по сотруднику: сколько получал и как долго держал */
   function employeeStats() {
-    return state.employees
+    /* сотрудники + пользователи Хаба (они тоже получают ТСД) */
+    const seen = {};
+    const people = state.employees
+      .concat(
+        state.users
+          .filter(function (u) {
+            return !state.employees.some(function (e) {
+              return normUp(e.id) === normUp(u.id);
+            });
+          })
+          .map(function (u) {
+            return { id: u.id, name: u.name, role: 'Пользователь Хаба', team: 'Хаб', synthetic: true };
+          })
+      )
+      .filter(function (e) {
+        const k = 'e' + normUp(e.id);
+        if (seen[k]) return false;
+        seen[k] = true;
+        return true;
+      });
+
+    return people
       .map(function (e) {
-        const ops = sessionsOf(e.id);
+        const ops = sessionsOf(e.id, 'employee');
         let hours = 0;
         ops.forEach(function (o) {
           hours += hoursBetween(o.out, o.in);
