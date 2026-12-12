@@ -173,6 +173,52 @@
     notifyShift();
   }
 
+  /* ------------------ защита входа: лимит неверных бейджей ------------------ */
+  /* Чтобы нельзя было перебирать бейджи: после 5 ошибок подряд вход
+     блокируется на минуту (и дольше при повторах). Счётчик живёт в
+     localStorage — обновление страницы не поможет. */
+  const GUARD_KEY = 'wb_lockers_login_guard';
+  const GUARD_FAILS = 5;
+
+  function guardLoad() {
+    try {
+      const g = JSON.parse(localStorage.getItem(GUARD_KEY));
+      if (g && typeof g === 'object') return { fails: Number(g.fails) || 0, until: Number(g.until) || 0 };
+    } catch (e) { /* noop */ }
+    return { fails: 0, until: 0 };
+  }
+
+  function guardSave(g) {
+    try {
+      localStorage.setItem(GUARD_KEY, JSON.stringify(g));
+    } catch (e) { /* noop */ }
+  }
+
+  function guardLocked() {
+    const g = guardLoad();
+    return g.until > Date.now() ? g : null;
+  }
+
+  function guardFail(badge) {
+    const g = guardLoad();
+    g.fails += 1;
+    if (g.fails >= GUARD_FAILS) {
+      /* после 5 ошибок — минута, каждая следующая серия дольше (максимум 5 минут) */
+      const minutes = Math.min(5, g.fails - GUARD_FAILS + 1);
+      g.until = Date.now() + minutes * 60000;
+      WB.addLog('admin', 'Вход заблокирован на ' + minutes + ' мин: ' + g.fails +
+        ' неверных бейджей подряд (последний — «' + badge + '»)', '—', '—');
+    } else {
+      WB.addLog('admin', 'Неверный бейдж при входе в смену: «' + badge + '» (попытка ' + g.fails + ' из ' + GUARD_FAILS + ')', '—', '—');
+    }
+    guardSave(g);
+    return g;
+  }
+
+  function guardReset() {
+    guardSave({ fails: 0, until: 0 });
+  }
+
   function shiftLogout() {
     if (!shift.operator) return;
     const hours = Math.max(0, Math.round((Date.now() - new Date(shift.startedAt).getTime()) / 3600000));
@@ -838,7 +884,7 @@
     clearInterval(countdownTimer);
     clearTimeout(resetTimer);
 
-    let left = WB.settings().autoResetSec || 10;
+    let left = WB.settings().autoResetSec || 3;
     $('successCountdown').textContent = 'Автоматический сброс через ' + left + ' с';
     countdownTimer = setInterval(() => {
       left -= 1;
@@ -902,6 +948,28 @@
     $('clock').textContent = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
+  /* ------------------ индикатор связи с облаком (общая база между ПК) ------------------ */
+  function renderCloudStatus() {
+    const chip = $('cloudChip');
+    if (!chip || !window.GS) return;
+    if (!GS.enabled()) {
+      chip.hidden = true;
+      return;
+    }
+    chip.hidden = false;
+    const pending = GS.pending();
+    if (GS.online && !GS.online()) {
+      chip.className = 'stat-chip stat-chip--bad';
+      chip.innerHTML = '<span class="live-dot" style="background:#ff5c7a"></span> Нет связи с облаком';
+    } else if (pending > 0) {
+      chip.className = 'stat-chip stat-chip--warn';
+      chip.innerHTML = '<span class="live-dot" style="background:#ffc24d"></span> Очередь: ' + pending;
+    } else {
+      chip.className = 'stat-chip stat-chip--ok';
+      chip.innerHTML = '<span class="live-dot"></span> Облако ок';
+    }
+  }
+
   /* ------------------ инициализация ------------------ */
   function init() {
     $('brandMark').innerHTML = ICONS.get('logo', 25);
@@ -911,6 +979,8 @@
     buildLockers();
     render();
     renderShiftUI();
+    renderCloudStatus();
+    setInterval(renderCloudStatus, 5000);
     tick();
     setInterval(tick, 1000);
 
@@ -929,6 +999,20 @@
       const input = $('shiftInput');
       const val = input.value.trim();
       if (!val) return;
+
+      /* защита от перебора бейджей */
+      const locked = guardLocked();
+      if (locked) {
+        input.value = '';
+        const left = Math.ceil((locked.until - Date.now()) / 1000);
+        const wrap = $('shiftWrap');
+        wrap.classList.remove('shake');
+        void wrap.offsetWidth;
+        wrap.classList.add('shake');
+        UI.toast('Вход временно заблокирован', 'Слишком много неверных бейджей — подождите ' + left + ' с', true);
+        return;
+      }
+
       const op = WB.userById(val);
       if (!op) {
         input.value = '';
@@ -936,10 +1020,17 @@
         wrap.classList.remove('shake');
         void wrap.offsetWidth;
         wrap.classList.add('shake');
-        UI.toast('Бейдж не найден', 'Проверьте бейдж или обратитесь к администратору', true);
+        const g = guardFail(val);
+        const leftFails = GUARD_FAILS - Math.min(g.fails, GUARD_FAILS);
+        UI.toast('Бейдж не найден',
+          leftFails > 0
+            ? 'Проверьте бейдж. Осталось попыток до блокировки: ' + leftFails
+            : 'Вход заблокирован — слишком много неверных бейджей',
+          true);
         return;
       }
       input.value = '';
+      guardReset();
       shiftLogin(op);
       UI.toast('Смена открыта', 'Добро пожаловать, ' + op.name);
       resetFlow();
@@ -951,6 +1042,7 @@
 
     WB.subscribe(() => {
       updateCells();
+      renderCloudStatus();
       if (shift.operator) renderShiftUI();
       if (flow.device) {
         const fresh = WB.deviceById(flow.device.id);

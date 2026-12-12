@@ -229,7 +229,7 @@
       settings: {
         campus: 'Склад оборудования · СЦ',
         rotationDays: 30,
-        autoResetSec: 10,
+        autoResetSec: 3,
         gsheet: {
           url: DEFAULT_GS_URL,
           enabled: true,
@@ -251,6 +251,7 @@
 
   function migrate(st) {
     if (!st.settings) st.settings = seed().settings;
+    if (st.settings.autoResetSec === 10) st.settings.autoResetSec = 3; /* короткий экран успеха */
     if (!st.settings.gsheet) {
       st.settings.gsheet = { url: '', enabled: false, logOps: true, syncInventory: true, lastSync: null, lastResult: '' };
     }
@@ -997,6 +998,29 @@
     return JSON.parse(JSON.stringify(state));
   }
 
+  /* восстановление из бэкапа: полностью заменяет рабочие данные снимком */
+  function replaceState(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return { ok: false, errors: ['Снимок пустой или повреждён'] };
+    const errors = [];
+    if (!Array.isArray(snapshot.devices)) errors.push('в снимке нет устройств');
+    if (errors.length) return { ok: false, errors: errors };
+    state.devices = JSON.parse(JSON.stringify(snapshot.devices));
+    state.employees = Array.isArray(snapshot.employees) ? JSON.parse(JSON.stringify(snapshot.employees)) : [];
+    state.sessions = Array.isArray(snapshot.sessions) ? JSON.parse(JSON.stringify(snapshot.sessions)) : [];
+    state.users = Array.isArray(snapshot.users) && snapshot.users.length
+      ? JSON.parse(JSON.stringify(snapshot.users))
+      : state.users;
+    if (snapshot.settings && typeof snapshot.settings === 'object') {
+      /* служебные настройки этого ПК (облако/URL) сохраняем */
+      const keep = state.settings.gsheet;
+      state.settings = JSON.parse(JSON.stringify(snapshot.settings));
+      if (keep) state.settings.gsheet = keep;
+    }
+    state.logs = Array.isArray(snapshot.logs) ? JSON.parse(JSON.stringify(snapshot.logs)) : state.logs;
+    save();
+    return { ok: true, devices: state.devices.length, employees: state.employees.length, sessions: state.sessions.length };
+  }
+
   /* ------------------ массовые операции ------------------ */
   /* список строк: "ID" или "ID;Модель;Тип" */
   function bulkLoad(listText, defaults) {
@@ -1258,6 +1282,7 @@
     pickDeviceFor: pickDeviceFor,
     mergeRemote: mergeRemote,
     serialize: serialize,
+    replaceState: replaceState,
     isAdmin: isAdminUser,
     updateSettings: updateSettings,
     rotate: rotate,

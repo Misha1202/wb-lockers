@@ -50,6 +50,7 @@
   let queue = loadQueue();
   let flushTimer = null;
   let flushing = false;
+  let online = true;
 
   function endpoint() {
     return (cfg().url || WB.DEFAULT_GS_URL || '').trim();
@@ -63,13 +64,23 @@
     const url = endpoint();
     if (!url) throw new Error('Не задан URL Google Apps Script');
     /* text/plain — чтобы не вызывать CORS-preflight у Apps Script */
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-      redirect: 'follow'
-    });
-    if (!res.ok) throw new Error('Ошибка сети: HTTP ' + res.status);
+    let res = null;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+    } catch (e) {
+      online = false;
+      throw new Error('Нет связи с Google Таблицей (' + e.message + ')');
+    }
+    if (!res.ok) {
+      online = false;
+      throw new Error('Ошибка сети: HTTP ' + res.status);
+    }
+    online = true;
     const text = await res.text();
     /* Apps Script всегда отвечает HTTP 200 — смотрим поле ok в JSON */
     let parsed = null;
@@ -280,6 +291,53 @@
     return text;
   }
 
+  /* ------------------ резервные копии базы (лист «Бэкапы») ------------------ */
+  /* раз в сутки снимок базы сохраняется в таблицу; хранятся последние 10 */
+  async function backupNow() {
+    const c = cfg();
+    const text = await post({ action: 'backup', ts: WB.nowIso(), state: WB.serialize() });
+    c.lastBackup = WB.nowIso();
+    WB.save();
+    return text;
+  }
+
+  /* авто-бэкап: не чаще одного раза в 20 часов */
+  async function autoBackup() {
+    const c = cfg();
+    if (!enabled()) return null;
+    const last = Date.parse(c.lastBackup || '') || 0;
+    if (Date.now() - last < 20 * 3600000) return null;
+    return backupNow();
+  }
+
+  /* список бэкапов: [{id, ts, size, parts}] */
+  async function listBackups() {
+    const text = await post({ action: 'backups' });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      parsed = null;
+    }
+    return (parsed && parsed.backups) || [];
+  }
+
+  /* скачать снимок выбранного бэкапа */
+  async function restoreBackup(id) {
+    const text = await post({ action: 'restore', id: String(id) });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      parsed = null;
+    }
+    if (!parsed || parsed.state === undefined || parsed.state === null) {
+      throw new Error('Бэкап не найден или повреждён');
+    }
+    const st = parsed.state;
+    return typeof st === 'string' ? JSON.parse(st) : st;
+  }
+
   async function test() {
     const c = cfg();
     const text = await post({ action: 'ping', ts: WB.fmtDateTime(WB.nowIso()) });
@@ -292,12 +350,17 @@
   global.GS = {
     cfg: cfg,
     enabled: enabled,
+    online: () => online,
     pending: () => queue.length,
     flush: flush,
     logEntry: logEntry,
     syncInventory: syncInventory,
     publish: publish,
     pull: pull,
+    backupNow: backupNow,
+    autoBackup: autoBackup,
+    listBackups: listBackups,
+    restoreBackup: restoreBackup,
     test: test
   };
   global.WB_LOG_SINK = logEntry;

@@ -479,6 +479,16 @@
       ' «Сбросить к чистому старту» удалит устройства, сотрудников и операции. Реестр доступов сохранится.' +
       '<div style="margin-top:10px"><button class="btn btn--danger btn--sm" data-act="reset-demo"' +
       (canManage() ? '' : ' disabled') + '>Сбросить к чистому старту</button></div></div>' +
+      '<details style="margin-top:14px"><summary style="cursor:pointer; color:var(--muted)">' +
+      '<b>Закрыть доступ к сайту (рекомендуется)</b></summary>' +
+      '<div class="hint-box" style="margin-top:10px">' + ICONS.get('shield', 15) +
+      ' Сайт публичный — по адресу может зайти любой. Чтобы бейджи и ТСД не были видны посторонним:' +
+      '<ol style="margin:8px 0 0 18px; padding:0; line-height:1.9">' +
+      '<li><b>Cloudflare Access</b> (бесплатно): добавьте домен <code>misha1202.github.io</code> в Zero Trust → ' +
+      'Applications → Add → Self-hosted, укажите список доступа по e-mail/группе. Все входящие будут проходить проверку.' +
+      '<li>Либо открывайте киоск только через <b>VPN/внутреннюю сеть</b> офиса и закрепите URL за рабочими ПК.' +
+      '<li>Регулярно проверяйте лист «Журнал» — неудачные попытки входа и блокировки пишутся туда.</li>' +
+      '</ol></div></details>' +
       '</div></div>'
     );
   }
@@ -980,6 +990,7 @@
   }
 
   window.__WB_csvContent = csvContent;
+  window.__WB_shiftReportRows = shiftReportRows;
 
   /* ----- Ячейки: загрузка и изъятие ТСД ----- */
   const cellOps = {
@@ -1231,9 +1242,10 @@
 
     return (
       head('Смена', 'Рабочее место общее: база ТСД и операций одна для всех смен · вход по бейджу фиксирует, кто выдал и кто принял',
-        canManage()
+        '<button class="btn btn--ghost" data-act="shift-report">' + ICONS.get('sheet', 17) + ' Отчёт за смену</button>' +
+        (canManage()
           ? '<button class="btn btn--primary" data-act="add-operator">' + ICONS.get('plus', 17) + ' Добавить пользователя</button>'
-          : '') +
+          : '')) +
       '<div class="stat-cards">' +
       statCard('Пользователей', WB.state.users.length, 'вход по бейджу', 'info') +
       statCard('Смена', cur ? 'открыта' : 'закрыта', cur ? esc(cur.name) : 'оператор не вошёл', cur ? 'ok' : 'warn') +
@@ -1268,6 +1280,242 @@
         : '<div class="empty">Смены пока не открывались</div>') +
       '</div></div>'
     );
+  }
+
+  /* ------------------ отчёт за смену ------------------ */
+  /* Показывает: кто работал, что выдал/принял за смену, что на руках
+     и где просрочка. Выгрузка в CSV и печать — для приёма-передачи. */
+  function shiftReportData() {
+    const cur = window.WBShift ? window.WBShift.current() : null;
+    const started = window.WBShift ? window.WBShift.startedAt() : null;
+    const periodStart = started ? new Date(started).getTime() : Date.now() - 24 * 3600000;
+    const label = cur
+      ? 'Смена: ' + cur.name + ' (бейдж ' + cur.id + ') · вход ' + WB.fmtDateTime(started)
+      : 'Период: последние 24 часа (смена сейчас не открыта)';
+    const inPeriod = (iso) => !!iso && new Date(iso).getTime() >= periodStart;
+
+    const ops = WB.state.sessions
+      .filter((s) => inPeriod(s.out) || inPeriod(s.in))
+      .slice()
+      .sort((a, b) => new Date(b.out) - new Date(a.out));
+    const issued = ops.filter((s) => inPeriod(s.out));
+    const returned = ops.filter((s) => inPeriod(s.in));
+
+    const shiftLogs = WB.state.logs.filter((l) => l.type === 'shift' && inPeriod(l.ts));
+
+    const now = Date.now();
+    const held = WB.state.sessions
+      .filter((s) => !s.in)
+      .slice()
+      .sort((a, b) => new Date(a.out) - new Date(b.out));
+    const overdue = held.filter((s) => {
+      const dev = WB.deviceById(s.deviceId);
+      return !!(dev && dev.dueAt && new Date(dev.dueAt).getTime() < now);
+    });
+
+    return { cur: cur, started: started, label: label, periodStart: periodStart, ops: ops, issued: issued, returned: returned, shiftLogs: shiftLogs, held: held, overdue: overdue };
+  }
+
+  function shiftReportRows() {
+    const r = shiftReportData();
+    const rows = [];
+    rows.push(['ОТЧЁТ ЗА СМЕНУ']);
+    rows.push(['Период', r.label]);
+    rows.push(['Сформирован', WB.fmtDateTime(WB.nowIso())]);
+    rows.push([]);
+    rows.push(['Сводка']);
+    rows.push(['Выдано', r.issued.length]);
+    rows.push(['Принято (сдано)', r.returned.length]);
+    rows.push(['На руках сейчас', r.held.length]);
+    rows.push(['Из них просрочено', r.overdue.length]);
+    rows.push([]);
+    rows.push(['Кто работал за период']);
+    rows.push(['Когда', 'Событие']);
+    r.shiftLogs.forEach((l) => rows.push([WB.fmtDateTime(l.ts), l.text]));
+    if (!r.shiftLogs.length) rows.push(['—', 'входов/выходов за период не было']);
+    rows.push([]);
+    rows.push(['Операции за период']);
+    rows.push(['Устройство', 'Модель', 'Сотрудник', 'Получено', 'Выдал', 'Сдано', 'Принял']);
+    r.ops.forEach((s) => {
+      const dev = WB.deviceById(s.deviceId);
+      const emp = WB.employeeById(s.employeeId);
+      rows.push([s.deviceId, dev ? dev.model : '—', emp ? emp.name : (s.employeeId || '—'),
+        WB.fmtDateTime(s.out), s.outBy || '—', s.in ? WB.fmtDateTime(s.in) : '—', s.inBy || '—']);
+    });
+    if (!r.ops.length) rows.push(['—', '—', '—', '—', '—', '—', '—']);
+    rows.push([]);
+    rows.push(['На руках сейчас']);
+    rows.push(['Устройство', 'Модель', 'Сотрудник', 'Получено', 'Срок ротации', 'Статус']);
+    r.held.forEach((s) => {
+      const dev = WB.deviceById(s.deviceId);
+      const emp = WB.employeeById(s.employeeId);
+      const isOverdue = r.overdue.indexOf(s) > -1;
+      rows.push([s.deviceId, dev ? dev.model : '—', emp ? emp.name : (s.employeeId || '—'),
+        WB.fmtDateTime(s.out), dev && dev.dueAt ? WB.fmtDate(dev.dueAt) : '—', isOverdue ? 'ПРОСРОЧЕН' : 'в норме']);
+    });
+    if (!r.held.length) rows.push(['—', '—', '—', '—', '—', 'всё сдано']);
+    return rows;
+  }
+
+  function shiftReportCsv() {
+    const rows = shiftReportRows();
+    const text = '\ufeff' + rows
+      .map((r) => r.map((c) => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';'))
+      .join('\r\n');
+    return { name: 'wb-lockers-otchet-za-smenu.csv', text: text };
+  }
+
+  function printHtml(title, bodyHtml) {
+    const w = window.open('', '_blank');
+    if (!w) {
+      UI.toast('Печать недоступна', 'Разрешите всплывающие окна для печати', true);
+      return;
+    }
+    w.document.write(
+      '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>' + esc(title) + '</title>' +
+      '<style>body{font-family:Arial,sans-serif; color:#111; padding:24px; font-size:13px}' +
+      'table{border-collapse:collapse; width:100%; margin:10px 0}th,td{border:1px solid #999; padding:6px 8px; text-align:left}' +
+      'th{background:#eee}h1{font-size:18px}h2{font-size:14px; margin:18px 0 6px}.bad{color:#c00; font-weight:bold}p{margin:4px 0}</style>' +
+      '</head><body>' + bodyHtml + '</body></html>'
+    );
+    w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* noop */ } }, 300);
+  }
+
+  function openShiftReport() {
+    const r = shiftReportData();
+    const body =
+      '<div class="stat-cards" style="grid-template-columns:repeat(4,1fr)">' +
+      '<div class="stat-card"><div class="stat-label">Выдано</div><div class="stat-value">' + r.issued.length + '</div></div>' +
+      '<div class="stat-card"><div class="stat-label">Принято</div><div class="stat-value">' + r.returned.length + '</div></div>' +
+      '<div class="stat-card"><div class="stat-label">На руках</div><div class="stat-value">' + r.held.length + '</div></div>' +
+      '<div class="stat-card"><div class="stat-label">Просрочено</div><div class="stat-value"' +
+      (r.overdue.length ? ' style="color:#ff5c7a"' : '') + '>' + r.overdue.length + '</div></div>' +
+      '</div>' +
+      '<h3 class="card-title" style="margin-top:16px">' + ICONS.get('users', 18) + ' Кто работал за период</h3>' +
+      (r.shiftLogs.length
+        ? '<div class="log-list">' + r.shiftLogs.slice(0, 10).map(logItemHtml).join('') + '</div>'
+        : '<div class="empty">Входов и выходов за период не было</div>') +
+      '<h3 class="card-title" style="margin-top:16px">' + ICONS.get('history', 18) + ' Операции за период (' + r.ops.length + ')</h3>' +
+      (r.ops.length
+        ? '<div class="table-wrap"><table class="table" style="min-width:640px"><thead><tr>' +
+          '<th>Устройство</th><th>Модель</th><th>Сотрудник</th><th>Получено</th><th>Выдал</th><th>Сдано</th><th>Принял</th>' +
+          '</tr></thead><tbody>' +
+          r.ops.slice(0, 25).map((s) => {
+            const dev = WB.deviceById(s.deviceId);
+            const emp = WB.employeeById(s.employeeId);
+            return '<tr><td class="mono">' + esc(s.deviceId) + '</td><td>' + esc(dev ? dev.model : '—') + '</td>' +
+              '<td>' + esc(emp ? emp.name : (s.employeeId || '—')) + '</td>' +
+              '<td>' + esc(WB.fmtDateTime(s.out)) + '</td><td>' + esc(s.outBy || '—') + '</td>' +
+              '<td>' + (s.in ? esc(WB.fmtDateTime(s.in)) : '<span class="badge badge--warn">на руках</span>') + '</td>' +
+              '<td>' + esc(s.inBy || '—') + '</td></tr>';
+          }).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty">Операций за период не было</div>') +
+      '<h3 class="card-title" style="margin-top:16px">' + ICONS.get('box', 18) + ' На руках сейчас (' + r.held.length + ')</h3>' +
+      (r.held.length
+        ? '<div class="table-wrap"><table class="table" style="min-width:640px"><thead><tr>' +
+          '<th>Устройство</th><th>Сотрудник</th><th>Получено</th><th>Срок</th><th>Статус</th></tr></thead><tbody>' +
+          r.held.map((s) => {
+            const dev = WB.deviceById(s.deviceId);
+            const emp = WB.employeeById(s.employeeId);
+            const isOverdue = r.overdue.indexOf(s) > -1;
+            return '<tr><td class="mono">' + esc(s.deviceId) + '</td>' +
+              '<td>' + esc(emp ? emp.name : (s.employeeId || '—')) + '</td>' +
+              '<td>' + esc(WB.fmtDateTime(s.out)) + '</td>' +
+              '<td>' + esc(dev && dev.dueAt ? WB.fmtDate(dev.dueAt) : '—') + '</td>' +
+              '<td>' + (isOverdue ? '<span class="badge badge--bad">просрочен</span>' : '<span class="badge badge--ok">в норме</span>') + '</td></tr>';
+          }).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty">Все устройства сданы — на руках пусто</div>') +
+      '<div class="modal-actions" style="margin-top:18px">' +
+      '<button class="btn btn--ghost" id="reportClose">Закрыть</button>' +
+      '<button class="btn btn--ghost" id="reportPrint">' + ICONS.get('sheet', 17) + ' Печать</button>' +
+      '<button class="btn btn--primary" id="reportCsv">' + ICONS.get('download', 17) + ' Скачать CSV</button>' +
+      '</div>';
+
+    UI.openModal('Отчёт за смену', r.label, body);
+
+    $('reportClose').addEventListener('click', () => UI.closeModal());
+    $('reportCsv').addEventListener('click', () => {
+      const c = shiftReportCsv();
+      const blob = new Blob([c.text], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = c.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      UI.toast('CSV выгружен', c.name);
+    });
+    $('reportPrint').addEventListener('click', () => {
+      const rows = shiftReportRows();
+      const styled = rows.map((line) => {
+        if (!line.length) return '<tr style="height:10px"><td colspan="7"></td></tr>';
+        if (line.length === 1) return '<tr><td colspan="7"><b>' + esc(line[0]) + '</b></td></tr>';
+        return '<tr>' + line.map((c) => '<td>' + esc(c) + '</td>').join('') + '</tr>';
+      }).join('');
+      printHtml('Отчёт за смену',
+        '<h1>Отчёт за смену</h1><p>' + esc(r.label) + '</p>' +
+        '<p>Сформирован: ' + esc(WB.fmtDateTime(WB.nowIso())) + '</p>' +
+        '<table>' + styled + '</table>');
+    });
+  }
+
+  /* ------------------ резервные копии: список и восстановление ------------------ */
+  function restoreFromBackup(id, tsLabel) {
+    UI.openModal(
+      'Восстановление из бэкапа',
+      'Снимок от ' + tsLabel,
+      '<div class="hint-box hint-box--warn">' + ICONS.get('warn', 16) +
+      ' <b>Внимание!</b> Текущие данные будут полностью заменены снимком от <b>' + esc(tsLabel) + '</b>. ' +
+      'Все изменения, сделанные после этого времени, будут потеряны.</div>' +
+      '<div class="modal-actions" style="margin-top:16px">' +
+      '<button class="btn btn--ghost" id="restoreCancel">Отмена</button>' +
+      '<button class="btn btn--danger" id="restoreConfirm">' + ICONS.get('history', 17) + ' Восстановить</button>' +
+      '</div>'
+    );
+    $('restoreCancel').addEventListener('click', () => UI.closeModal());
+    $('restoreConfirm').addEventListener('click', () => {
+      UI.closeModal();
+      UI.toast('Восстановление...', 'Загружаем снимок из Google Таблицы');
+      GS.restoreBackup(id)
+        .then((st) => {
+          const res = WB.replaceState(st);
+          if (!res.ok) throw new Error((res.errors || []).join('. ') || 'Снимок повреждён');
+          WB.addLog('admin', 'База восстановлена из бэкапа от ' + tsLabel +
+            ': устройств ' + res.devices + ', сотрудников ' + res.employees + ', операций ' + res.sessions, '—', '—');
+          UI.toast('База восстановлена', 'Устройств: ' + res.devices + ', сотрудников: ' + res.employees + ', операций: ' + res.sessions);
+          renderTab();
+        })
+        .catch((err) => {
+          UI.toast('Ошибка восстановления', err.message, true);
+        });
+    });
+  }
+
+  function openBackupsModal() {
+    const open = (body) => UI.openModal('Резервные копии', 'Лист «Бэкапы» вашей Google Таблицы · хранятся последние 10 снимков', body);
+    open('<div class="empty">Загружаем список бэкапов…</div>');
+    GS.listBackups()
+      .then((list) => {
+        const body = list.length
+          ? '<div class="table-wrap"><table class="table" style="min-width:520px"><thead><tr>' +
+            '<th>Когда</th><th>Размер</th><th></th></tr></thead><tbody>' +
+            list.map((b) =>
+              '<tr><td>' + esc(WB.fmtDateTime(b.ts)) + '</td>' +
+              '<td>' + Math.round((Number(b.size) || 0) / 1024) + ' КБ · ' + (Number(b.parts) || 1) + ' ч.</td>' +
+              '<td style="text-align:right"><button class="btn btn--danger btn--sm" data-restore="' + esc(b.id) + '" data-ts="' + esc(WB.fmtDateTime(b.ts)) + '">Восстановить</button></td></tr>'
+            ).join('') +
+            '</tbody></table></div>'
+          : '<div class="empty">Бэкапов пока нет. Нажмите «Бэкап базы сейчас» или дождитесь ежедневного авто-бэкапа.</div>';
+        open(body);
+        $('modalBody').querySelectorAll('[data-restore]').forEach((btn) => {
+          btn.addEventListener('click', () => restoreFromBackup(btn.dataset.restore, btn.dataset.ts));
+        });
+      })
+      .catch((err) => {
+        open('<div class="empty">Не удалось загрузить список: ' + esc(err.message) + '</div>');
+      });
   }
 
   /* добавление/изменение пользователя (доступы) */
@@ -1380,9 +1628,18 @@
       '<button class="btn btn--primary" data-act="gs-publish">' + ICONS.get('upload', 17) + ' Опубликовать в облако</button>' +
       '<button class="btn btn--ghost" data-act="gs-pull">' + ICONS.get('download', 17) + ' Загрузить с других ПК</button>' +
       '</div>' +
+      '<div class="form-row" style="margin-top:10px">' +
+      '<button class="btn btn--ghost" data-act="gs-backup">' + ICONS.get('save', 17) + ' Бэкап базы сейчас</button>' +
+      '<button class="btn btn--ghost" data-act="gs-backups">' + ICONS.get('history', 17) + ' Мои бэкапы и восстановление</button>' +
+      '</div>' +
       '<div class="hint-box" style="margin-top:14px">' + ICONS.get('info', 15) +
-      ' <b>База общая между ПК.</b> Изменения публикуются в таблицу автоматически, а этот ПК раз в 30 секунд подтягивает изменения с других компьютеров. ' +
+      ' <b>База общая между ПК.</b> Изменения публикуются в таблицу автоматически, а этот ПК раз в 3 минуты подтягивает изменения с других компьютеров. ' +
       'В очереди на отправку: <b>' + GS.pending() + '</b><br>' + status + '</div>' +
+      '<div class="hint-box" style="margin-top:10px">' + ICONS.get('shield', 15) +
+      ' <b>Авто-бэкап.</b> Раз в сутки снимок базы автоматически сохраняется в лист «Бэкапы» вашей таблицы ' +
+      '(последние 10 снимков, старые удаляются сами). Последний: <b>' +
+      (GS.cfg().lastBackup ? esc(WB.fmtDateTime(GS.cfg().lastBackup)) : 'ещё не делался') + '</b>. ' +
+      'Восстановление из бэкапа полностью заменяет текущие данные снимком — используйте при потере или порче базы.</div>' +
       '<div class="hint-box hint-box--warn" style="margin-top:10px">' + ICONS.get('warn', 15) +
       ' Лист <b>«Состояние»</b> — служебный (снимок базы для обмена между ПК, длинные данные режутся на ячейки B1, B2…). ' +
       'Полностью нормально, что там видно код. Руками этот лист править не нужно.</div>' +
@@ -1597,6 +1854,21 @@
               UI.toast('Ошибка публикации', err.message, true);
               renderTab();
             });
+        } else if (act === 'shift-report') {
+          openShiftReport();
+        } else if (act === 'gs-backup') {
+          UI.toast('Бэкап...', 'Сохраняем снимок базы в Google Таблицу');
+          GS.backupNow()
+            .then(() => {
+              UI.toast('Бэкап готов', 'Снимок сохранён в лист «Бэкапы»');
+              renderTab();
+            })
+            .catch((err) => {
+              UI.toast('Ошибка бэкапа', err.message, true);
+              renderTab();
+            });
+        } else if (act === 'gs-backups') {
+          openBackupsModal();
         } else if (act === 'gs-copy') {
           const done = () => UI.toast('Код скопирован', 'Вставьте его в Apps Script вашей таблицы');
           if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1865,6 +2137,15 @@
       setTimeout(pullOnce, 800);
       /* раз в 3 минуты: дёшево по квотам Apps Script и хватает для смен ПК */
       setInterval(pullOnce, 180000);
+
+      /* авто-бэкап базы: раз в сутки снимок уходит в лист «Бэкапы» */
+      setTimeout(() => {
+        GS.autoBackup()
+          .then((res) => {
+            if (res) UI.toast('Авто-бэкап', 'Снимок базы сохранён в лист «Бэкапы»');
+          })
+          .catch(() => {});
+      }, 5000);
     }
 
     /* единая идентичность окна: панель следует за сменой */
