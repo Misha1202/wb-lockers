@@ -30,6 +30,9 @@
     if (!s.gsheet) {
       s.gsheet = { url: '', enabled: false, logOps: true, syncInventory: true, lastSync: null, lastResult: '' };
     }
+    /* режим обмена: 'live' — постоянный; 'actions' — только при действиях */
+    if (!s.gsheet.syncMode) s.gsheet.syncMode = 'live';
+    if (!s.gsheet.syncSec) s.gsheet.syncSec = 30;
     return s.gsheet;
   }
 
@@ -223,6 +226,55 @@
     return Date.now() - lastActivity > IDLE_MS;
   }
 
+  /* «обмен в паузе» — бывает только в режиме «по действиям» */
+  function paused() {
+    return syncMode() === 'actions' && idle();
+  }
+
+  function syncMode() {
+    return cfg().syncMode === 'actions' ? 'actions' : 'live';
+  }
+
+  function syncIntervalMs() {
+    const sec = Number(cfg().syncSec) || 30;
+    return Math.min(300, Math.max(10, sec)) * 1000;
+  }
+
+  /* смена режима/периода обмена из админки */
+  function setSync(mode, sec) {
+    const c = cfg();
+    c.syncMode = mode === 'actions' ? 'actions' : 'live';
+    if (sec) c.syncSec = Math.min(300, Math.max(10, Number(sec) || 30));
+    WB.save();
+    startPolling();
+  }
+
+  /* ------------------ постоянный обмен (режим «live») ------------------ */
+  /* Раз в syncSec секунд подтягиваем изменения с других ПК — даже когда
+     экране никто не работает: данные всегда свежие, не нужно ждать/обновлять. */
+  let pollTimer = null;
+
+  function pollTick() {
+    if (syncMode() !== 'live') return; /* режим «по действиям» — фонового опроса нет */
+    if (!enabled() || publishing || suppressAuto) return;
+    if (wakeTimer) return; /* действие и так уже поставило чтение */
+    pull().then(function (remote) {
+      if (remote) WB.mergeRemote(remote);
+    }).catch(function () { /* попробуем в следующий тик */ });
+  }
+
+  function startPolling() {
+    stopPolling();
+    if (typeof document === 'undefined') return;
+    pollTimer = setInterval(pollTick, syncIntervalMs());
+    if (pollTimer && pollTimer.unref) pollTimer.unref();
+  }
+
+  function stopPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
   function scheduleActivitySync() {
     if (suppressAuto || publishing || !enabled()) return;
     const now = Date.now();
@@ -231,8 +283,8 @@
     lastPull = now;
     wakeTimer = setTimeout(function () {
       wakeTimer = null;
-      /* за паузу человек мог уйти — тогда ничего не читаем */
-      if (idle()) return;
+      /* в режиме «по действиям»: человек ушёл — ничего не читаем */
+      if (paused()) return;
       pull().then(function (remote) {
         if (remote) WB.mergeRemote(remote);
       }).catch(function () { /* связь не обязательна */ });
@@ -389,7 +441,10 @@
     enabled: enabled,
     online: () => online,
     idle: idle,
+    paused: paused,
     touch: touch,
+    syncMode: syncMode,
+    setSync: setSync,
     pending: () => queue.length,
     flush: flush,
     logEntry: logEntry,
@@ -409,9 +464,12 @@
   /* любое изменение в базе автоматически публикуется в облако (действие → запись) */
   WB.subscribe(schedulePublish);
 
-  /* любое действие пользователя (скан, клик, отправка формы) — признак,
-     что окно живое: только в такие моменты читаем изменения из облака */
+  /* любой действия пользователя (скан, клик, отправка формы) — признак,
+     что окно живое: в режиме «по действиях» только такие моменты читают облако */
   ['keydown', 'mousedown', 'submit'].forEach(function (evt) {
     document.addEventListener(evt, touch, true);
   });
+
+  /* постоянный обмен между ПК (по умолчанию включён) */
+  startPolling();
 })(window);

@@ -958,7 +958,7 @@
     }
     chip.hidden = false;
     const pending = GS.pending();
-    if (GS.idle && GS.idle()) {
+    if (GS.paused && GS.paused()) {
       chip.className = 'stat-chip';
       chip.innerHTML = '<span class="live-dot" style="background:#7c8aa3; box-shadow:none; animation:none"></span> Обмен в паузе';
     } else if (GS.online && !GS.online()) {

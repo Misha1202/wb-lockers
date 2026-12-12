@@ -1618,6 +1618,13 @@
       '<div class="field"><label class="field-label" for="gsSyncInv">Синхронизировать справочник</label>' +
       '<select class="select" id="gsSyncInv"><option value="1"' + (c.syncInventory ? ' selected' : '') + '>Да</option>' +
       '<option value="0"' + (!c.syncInventory ? ' selected' : '') + '>Нет</option></select></div>' +
+      '<div class="field"><label class="field-label" for="gsSyncMode">Режим обмена с ПК</label>' +
+      '<select class="select" id="gsSyncMode">' +
+      '<option value="live"' + (c.syncMode !== 'actions' ? ' selected' : '') + '>Постоянный (без ожидания)</option>' +
+      '<option value="actions"' + (c.syncMode === 'actions' ? ' selected' : '') + '>Только при действиях (экономно)</option>' +
+      '</select></div>' +
+      '<div class="field"><label class="field-label" for="gsSyncSec">Период постоянного обмена, сек</label>' +
+      '<input class="input" id="gsSyncSec" type="number" min="10" max="300" value="' + (Number(c.syncSec) || 30) + '"></div>' +
       '<div class="field" style="justify-content:flex-end"><button class="btn btn--primary" type="submit">' + ICONS.get('save', 17) + ' Сохранить</button></div>' +
       '</form>' +
       '<div class="form-row" style="margin-top:10px">' +
@@ -1633,9 +1640,11 @@
       '<button class="btn btn--ghost" data-act="gs-backups">' + ICONS.get('history', 17) + ' Мои бэкапы и восстановление</button>' +
       '</div>' +
       '<div class="hint-box" style="margin-top:14px">' + ICONS.get('info', 15) +
-      ' <b>База общая между ПК.</b> Обмен идёт только при ваших действиях: взял / положил / открыл / зашёл / вышел. ' +
-      'В длинных паузах бездействия программа молчит — ни чтений, ни записей в таблицу. ' +
-      'В очереди на отправку: <b>' + GS.pending() + '</b><br>' + status + '</div>' +
+      ' <b>База общая между ПК.</b> Режим обмена: <b>' +
+      (c.syncMode === 'actions'
+        ? 'только при действиях</b> — в паузах бездействия программа молчит (ни чтений, ни записей).'
+        : 'постоянный</b> — изменения с других ПК подтягиваются каждые ' + (Number(c.syncSec) || 30) + ' с, ждать и обновлять не нужно.') +
+      ' В очереди на отправку: <b>' + GS.pending() + '</b><br>' + status + '</div>' +
       '<div class="hint-box" style="margin-top:10px">' + ICONS.get('shield', 15) +
       ' <b>Авто-бэкап.</b> Раз в сутки снимок базы автоматически сохраняется в лист «Бэкапы» вашей таблицы ' +
       '(последние 10 снимков, старые удаляются сами). Последний: <b>' +
@@ -2066,8 +2075,16 @@
         c.enabled = $('gsEnabled').value === '1';
         c.logOps = $('gsLogOps').value === '1';
         c.syncInventory = $('gsSyncInv').value === '1';
+        /* режим обмена между ПК: постоянный или только при действиях */
+        const mode = $('gsSyncMode') ? $('gsSyncMode').value : 'live';
+        const sec = $('gsSyncSec') ? Number($('gsSyncSec').value) : 30;
+        GS.setSync(mode, sec);
         WB.save();
-        UI.toast('Настройки сохранены', c.enabled ? 'Интеграция с Google Таблицами включена' : 'Интеграция выключена');
+        UI.toast('Настройки сохранены',
+          (c.enabled ? 'Интеграция включена' : 'Интеграция выключена') +
+          (mode === 'actions'
+            ? ' · обмен только при действиях'
+            : ' · постоянный обмен каждые ' + (Number(sec) || 30) + ' с — не нужно ждать и обновлять'));
         renderTab();
       });
     }
