@@ -203,8 +203,45 @@
   let suppressAuto = false;
   let autoTimer = null;
 
+  /* ------------------ обмен ТОЛЬКО при действиях ------------------ */
+  /* Пока человек работает (скан, клик, вход/выход) — периодически
+     подтягиваем изменения. Если бездействие дольше IDLE_MS — обмен
+     полностью замирает: ни чтений, ни записей до первого действия. */
+  const IDLE_MS = 3 * 60000;      /* после 3 минут без действий — пауза */
+  const PULL_MIN_MS = 30000;      /* даже активная работа — не чаще pull раз в 30 с */
+  let lastActivity = Date.now();
+  let lastPull = 0;
+  let wakeTimer = null;
+
+  /* любое действие пользователя: скан, клик, отправка формы, вход/выход */
+  function touch() {
+    lastActivity = Date.now();
+    scheduleActivitySync();
+  }
+
+  function idle() {
+    return Date.now() - lastActivity > IDLE_MS;
+  }
+
+  function scheduleActivitySync() {
+    if (suppressAuto || publishing || !enabled()) return;
+    const now = Date.now();
+    if (now - lastPull < PULL_MIN_MS) return;
+    if (wakeTimer) return; /* уже поставлено */
+    lastPull = now;
+    wakeTimer = setTimeout(function () {
+      wakeTimer = null;
+      /* за паузу человек мог уйти — тогда ничего не читаем */
+      if (idle()) return;
+      pull().then(function (remote) {
+        if (remote) WB.mergeRemote(remote);
+      }).catch(function () { /* связь не обязательна */ });
+    }, 300);
+  }
+
   /* загрузить состояние из облака */
   async function pull() {
+    lastPull = Date.now();
     const text = await post({ action: 'pull' });
     let parsed = null;
     try {
@@ -351,6 +388,8 @@
     cfg: cfg,
     enabled: enabled,
     online: () => online,
+    idle: idle,
+    touch: touch,
     pending: () => queue.length,
     flush: flush,
     logEntry: logEntry,
@@ -361,10 +400,18 @@
     autoBackup: autoBackup,
     listBackups: listBackups,
     restoreBackup: restoreBackup,
-    test: test
+    test: test,
+    /* для автотестов: сбросить троттлинг чтения */
+    _resetThrottle: function () { lastPull = 0; lastActivity = Date.now(); }
   };
   global.WB_LOG_SINK = logEntry;
 
-  /* любое изменение в базе автоматически публикуется в облако */
+  /* любое изменение в базе автоматически публикуется в облако (действие → запись) */
   WB.subscribe(schedulePublish);
+
+  /* любое действие пользователя (скан, клик, отправка формы) — признак,
+     что окно живое: только в такие моменты читаем изменения из облака */
+  ['keydown', 'mousedown', 'submit'].forEach(function (evt) {
+    document.addEventListener(evt, touch, true);
+  });
 })(window);

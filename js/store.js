@@ -989,7 +989,8 @@
     const r4 = mergeById(state.users, remote.users, 'id');
     added = r1.added + r2.added + r3.added + r4.added;
     updated = r1.updated + r2.updated + r3.updated + r4.updated;
-    save();
+    /* запись только если реально что-то изменилось — без лишних сохранений */
+    if (added || updated) save();
     return { ok: true, added: added, updated: updated };
   }
 
