@@ -20,6 +20,8 @@
     move: 'Перемещение',
     bind: 'Закрепление',
     repair: 'Ремонт',
+    seize: 'Изъятие',
+    shift: 'Смена',
     admin: 'Администрирование'
   };
 
@@ -95,7 +97,7 @@
       dev ? WB.cellText(dev.row, dev.col) : '—',
       emp ? emp.name : '—',
       entry.employee || '—',
-      global.__WB_OPERATOR || 'киоск',
+      WB.actor(),
       entry.text
     ];
   }
@@ -165,6 +167,26 @@
     scheduleFlush();
   }
 
+  /* строка операции «получено / сдано» */
+  function rowFromSession(s) {
+    const dev = WB.deviceById(s.deviceId);
+    const emp = WB.employeeById(s.employeeId);
+    const ms = new Date(s.in || Date.now()).getTime() - new Date(s.out).getTime();
+    const h = Math.round(ms / 3600000);
+    return [
+      s.deviceId,
+      dev ? dev.model : '—',
+      emp ? emp.name : '—',
+      s.employeeId,
+      WB.fmtDateTime(s.out),
+      s.outBy || '—',
+      s.in ? WB.fmtDateTime(s.in) : '—',
+      s.inBy || '—',
+      h < 48 ? h + ' ч' : Math.round(h / 24) + ' дн',
+      s.in ? 'Сдано' : 'На руках'
+    ];
+  }
+
   /* полная выгрузка справочника «где что и у кого» */
   async function syncInventory() {
     const c = cfg();
@@ -175,11 +197,19 @@
       devices: [ ['ID', 'Модель', 'Тип', 'Шкаф', 'Ячейка', 'Статус', 'Сотрудник', 'ID сотрудника', 'Выдано', 'Ротация до', 'Примечание'] ]
         .concat(WB.state.devices.map(rowFromDevice)),
       employees: [ ['ID', 'ФИО', 'Должность', 'Команда', 'Устройств', 'На руках'] ]
-        .concat(WB.state.employees.map(rowFromEmployee))
+        .concat(WB.state.employees.map(rowFromEmployee)),
+      sessions: [ ['Устройство', 'Модель', 'Сотрудник', 'ID сотрудника', 'Получено', 'Выдал', 'Сдано', 'Принял', 'На руках', 'Статус'] ]
+        .concat(
+          WB.state.sessions
+            .slice()
+            .sort(function (a, b) { return new Date(b.out) - new Date(a.out); })
+            .map(rowFromSession)
+        )
     };
     const text = await post(payload);
     c.lastSync = WB.nowIso();
-    c.lastResult = 'Справочник синхронизирован: устройств ' + WB.state.devices.length + ', сотрудников ' + WB.state.employees.length;
+    c.lastResult = 'Справочник синхронизирован: устройств ' + WB.state.devices.length + ', сотрудников ' + WB.state.employees.length +
+      ', операций ' + WB.state.sessions.length;
     WB.save();
     return text;
   }

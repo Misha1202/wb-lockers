@@ -78,6 +78,14 @@ function doPost(e) {
       (data.employees || []).forEach(function (row) { emp.appendRow(row); });
       emp.setFrozenRows(1);
 
+      /* кто какое устройство получил и когда сдал */
+      if (data.sessions) {
+        const ops = ss.getSheetByName('Операции') || ss.insertSheet('Операции');
+        ops.clear();
+        data.sessions.forEach(function (row) { ops.appendRow(row); });
+        ops.setFrozenRows(1);
+      }
+
     } else if (data.action === 'ping') {
       logSheet_(ss).appendRow([
         new Date(), 'Проверка связи', '—', '—', '—', '—', '—', '—',

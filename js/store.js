@@ -37,7 +37,8 @@
   const STATUS = {
     in_stock: { label: 'В шкафу', tone: 'ok' },
     issued: { label: 'На руках', tone: 'warn' },
-    repair: { label: 'В ремонте', tone: 'bad' }
+    repair: { label: 'В ремонте', tone: 'bad' },
+    seized: { label: 'Изъят', tone: 'violet' }
   };
 
   /* ------------------ утилиты ------------------ */
@@ -152,6 +153,13 @@
     { model: 'Motorola P185', brand: 'Motorola', kind: 'radio' }
   ];
 
+  const DEMO_OPERATORS = [
+    { id: '200001', name: 'Ковалёв Андрей Николаевич', role: 'Оператор выдачи' },
+    { id: '200002', name: 'Гусева Ирина Павловна', role: 'Оператор выдачи' },
+    { id: '200003', name: 'Соловьёв Максим Игоревич', role: 'Старший смены' },
+    { id: '200004', name: 'Мельникова Ольга Викторовна', role: 'Оператор приёмки' }
+  ];
+
   const DEMO_EMPLOYEES = [
     { id: '100001', name: 'Иванов Иван Иванович', role: 'Комплектатор', team: 'Отгрузка' },
     { id: '100002', name: 'Петрова Мария Сергеевна', role: 'Старший смены', team: 'Приёмка' },
@@ -172,8 +180,7 @@
   ];
 
   /* детерминированный ГПСЧ, чтобы демо-раскладка была стабильной */
-  function makeRnd(seed) {
-    let s = seed || 20261212;
+  function makeRnd(seed) {    let s = seed || 20261212;
     return function () {
       s = (s * 1103515245 + 12345) % 2147483648;
       return s / 2147483648;
@@ -204,6 +211,9 @@
       employees: DEMO_EMPLOYEES.map(function (e) {
         return { id: e.id, name: e.name, role: e.role, team: e.team, createdAt: now };
       }),
+      operators: DEMO_OPERATORS.map(function (o) {
+        return { id: o.id, name: o.name, role: o.role, createdAt: now };
+      }),
       devices: [],
       logs: []
     };
@@ -211,10 +221,12 @@
     const counters = {};
     const loadPerEmployee = {};
     const caps = {};
+    const issuedSeen = {};
     DEMO_EMPLOYEES.forEach(function (e) {
       caps[e.id] = 2 + Math.floor(rnd() * 3); /* 2–4 устройства на сотрудника */
       loadPerEmployee[e.id] = 0;
     });
+    st.sessions = [];
 
     LOCKERS.forEach(function (locker) {
       ROWS.forEach(function (row) {
@@ -254,12 +266,22 @@
             }
           }
 
-          /* часть закреплённых устройств уже "на руках" */
-          if (dev.employeeId && rnd() < 0.45) {
+          /* часть закреплённых устройств уже "на руках" — но не больше одного на сотрудника */
+          if (dev.employeeId && !issuedSeen[dev.employeeId] && rnd() < 0.5) {
+            issuedSeen[dev.employeeId] = true;
             dev.status = 'issued';
             const issuedDaysAgo = Math.floor(rnd() * rotationDays);
             dev.issuedAt = addDays(now, -issuedDaysAgo);
             dev.dueAt = addDays(dev.issuedAt, rotationDays);
+            st.sessions.push({
+              id: 'ses_' + dev.id,
+              deviceId: dev.id,
+              employeeId: dev.employeeId,
+              out: dev.issuedAt,
+              outBy: DEMO_OPERATORS[Math.floor(rnd() * DEMO_OPERATORS.length)].name,
+              in: null,
+              inBy: null
+            });
           } else if (!dev.employeeId && rnd() < 0.05) {
             dev.status = 'repair';
           }
@@ -268,6 +290,24 @@
         });
       });
     });
+
+    /* завершённые операции «кто когда получил и когда сдал» */
+    for (let i = 0; i < 24; i++) {
+      const d = st.devices[Math.floor(rnd() * st.devices.length)];
+      const e = st.employees[Math.floor(rnd() * st.employees.length)];
+      const outDaysAgo = 3 + Math.floor(rnd() * 40);
+      const durHours = 2 + Math.floor(rnd() * 26);
+      const out = addDays(now, -outDaysAgo);
+      st.sessions.push({
+        id: 'ses_h' + i,
+        deviceId: d.id,
+        employeeId: e.id,
+        out: out,
+        outBy: DEMO_OPERATORS[Math.floor(rnd() * DEMO_OPERATORS.length)].name,
+        in: new Date(new Date(out).getTime() + durHours * 3600000).toISOString(),
+        inBy: DEMO_OPERATORS[Math.floor(rnd() * DEMO_OPERATORS.length)].name
+      });
+    }
 
     /* короткий журнал операций */
     const sampleLogs = [
@@ -305,6 +345,8 @@
     if (!Array.isArray(st.employees)) st.employees = [];
     if (!Array.isArray(st.devices)) st.devices = [];
     if (!Array.isArray(st.logs)) st.logs = [];
+    if (!Array.isArray(st.sessions)) st.sessions = [];
+    if (!Array.isArray(st.operators)) st.operators = seed().operators;
     return st;
   }
 
@@ -343,9 +385,42 @@
   }
 
   function deviceAt(locker, row, col) {
+    /* ячейку занимает только устройство, которое физически хранится:
+       изъятые устройства историческую ячейку не блокируют */
     return (
       state.devices.find(function (d) {
-        return d.locker === locker && normUp(d.row) === normUp(row) && d.col === col;
+        return d.locker === locker && normUp(d.row) === normUp(row) && d.col === col && d.status !== 'seized';
+      }) || null
+    );
+  }
+
+  /* активная сессия «на руках»: незакрытая выдача устройства */
+  function openSession(deviceId) {
+    return (
+      state.sessions.find(function (s) {
+        return s.deviceId === deviceId && !s.in;
+      }) || null
+    );
+  }
+
+  function sessionsOf(what) {
+    const key = normUp(what);
+    return state.sessions
+      .filter(function (s) {
+        return normUp(s.deviceId) === key || normUp(s.employeeId) === key;
+      })
+      .slice()
+      .sort(function (a, b) {
+        return new Date(b.out) - new Date(a.out);
+      });
+  }
+
+  /* есть ли у сотрудника устройство на руках */
+  function heldDeviceOf(empId) {
+    const key = normUp(empId);
+    return (
+      state.devices.find(function (d) {
+        return normUp(d.employeeId) === key && d.status === 'issued';
       }) || null
     );
   }
@@ -370,6 +445,11 @@
   }
 
   /* ------------------ журнал ------------------ */
+  /* кто проводит операцию: оператор, вошедший в смену, иначе админ */
+  function actor() {
+    return global.WB_OPERATOR || global.__WB_OPERATOR || '—';
+  }
+
   function addLog(type, text, device, employee) {
     const entry = {
       id: 'log_' + Date.now() + '_' + Math.floor(Math.random() * 1e6),
@@ -377,6 +457,7 @@
       type: type,
       device: device || '—',
       employee: employee || '—',
+      operator: actor(),
       text: text
     };
     state.logs.unshift(entry);
@@ -500,13 +581,37 @@
     if (!dev) return { ok: false, errors: ['Устройство не найдено'] };
     if (!emp) return { ok: false, errors: ['Сотрудник не найден'] };
     if (dev.status === 'repair') return { ok: false, errors: ['Устройство в ремонте'] };
+    if (dev.status === 'seized') return { ok: false, errors: ['Устройство изъято из ячейки, сначала загрузите его обратно'] };
+
+    /* один сотрудник — одно ТСД: второй не выдаётся, пока не сдан первый */
+    const held = heldDeviceOf(emp.id);
+    if (held && held.id !== dev.id) {
+      return {
+        ok: false,
+        errors: ['У сотрудника ' + emp.name + ' уже есть устройство на руках: ' + held.id + ' (' + held.model +
+          '), получено ' + fmtDate(held.issuedAt) + '. Сначала сдайте его.']
+      };
+    }
 
     const rotationDays = state.settings.rotationDays || 30;
+    const nowT = nowIso();
     dev.status = 'issued';
     dev.employeeId = emp.id;
-    dev.issuedAt = nowIso();
+    dev.issuedAt = nowT;
     dev.dueAt = addDays(dev.issuedAt, rotationDays);
     dev.updatedAt = dev.issuedAt;
+
+    /* фиксируем операцию: кто и когда получил */
+    state.sessions.unshift({
+      id: 'ses_' + Date.now() + '_' + Math.floor(Math.random() * 1e6),
+      deviceId: dev.id,
+      employeeId: emp.id,
+      out: nowT,
+      outBy: actor(),
+      in: null,
+      inBy: null
+    });
+
     addLog('issue', 'Выдача ' + dev.model + ' (' + dev.id + ') сотруднику ' + emp.id + ' · ' + emp.name + ' — ячейка ' + dev.locker + ' / ' + cellText(dev.row, dev.col), dev.id, emp.id);
     save();
     return { ok: true, device: dev };
@@ -515,11 +620,47 @@
   function returnDevice(id) {
     const dev = deviceById(id);
     if (!dev) return { ok: false, errors: ['Устройство не найдено'] };
+    const nowT = nowIso();
     dev.status = 'in_stock';
     dev.issuedAt = null;
     dev.dueAt = null;
-    dev.updatedAt = nowIso();
+    dev.updatedAt = nowT;
+
+    /* закрываем сессию: кто и когда принял */
+    const ses = openSession(dev.id);
+    if (ses) {
+      ses.in = nowT;
+      ses.inBy = actor();
+    }
+
     addLog('return', 'Возврат ' + dev.model + ' (' + dev.id + ') в ячейку ' + dev.locker + ' / ' + cellText(dev.row, dev.col), dev.id, dev.employeeId);
+    save();
+    return { ok: true, device: dev };
+  }
+
+  /* изъять ТСД из ячейки (админ-функция) */
+  function seizeDevice(id) {
+    const dev = deviceById(id);
+    if (!dev) return { ok: false, errors: ['Устройство не найдено'] };
+    if (dev.status === 'seized') return { ok: false, errors: ['Устройство уже изъято'] };
+    const nowT = nowIso();
+    const from = 'Шкаф ' + dev.locker + ' / ' + cellText(dev.row, dev.col);
+    const holder = dev.employeeId;
+
+    dev.status = 'seized';
+    dev.employeeId = null;
+    dev.issuedAt = null;
+    dev.dueAt = null;
+    dev.updatedAt = nowT;
+
+    const ses = openSession(dev.id);
+    if (ses) {
+      ses.in = nowT;
+      ses.inBy = actor();
+    }
+
+    addLog('seize', 'Изъято устройство ' + dev.model + ' (' + dev.id + ') из ячейки ' + from +
+      (holder ? '; закрепление снято' : ''), dev.id, holder);
     save();
     return { ok: true, device: dev };
   }
@@ -630,6 +771,51 @@
     return { ok: true };
   }
 
+  /* ------------------ операторы смены ------------------ */
+  function operatorById(id) {
+    const key = normUp(id);
+    return (
+      state.operators.find(function (o) {
+        return normUp(o.id) === key;
+      }) || null
+    );
+  }
+
+  function upsertOperator(data) {
+    const errors = [];
+    const id = norm(data.id);
+    const name = norm(data.name);
+    if (!id) errors.push('Не указан ID бейджа оператора');
+    if (!name) errors.push('Не указано имя оператора');
+    const existing = operatorById(id);
+    if (!existing && id && operatorById(id)) errors.push('Оператор с ID ' + id + ' уже есть');
+    if (id && employeeById(id)) errors.push('ID ' + id + ' уже занят сотрудником склада');
+    if (errors.length) return { ok: false, errors: errors };
+
+    let op = existing;
+    if (!op) {
+      op = { id: id, createdAt: nowIso() };
+      state.operators.push(op);
+    }
+    op.name = name;
+    op.role = norm(data.role) || 'Оператор';
+    addLog(existing ? 'edit' : 'add', (existing ? 'Изменён оператор ' : 'Добавлен оператор ') + op.id + ' · ' + op.name, '—', '—');
+    save();
+    return { ok: true, operator: op };
+  }
+
+  function removeOperator(id) {
+    const op = operatorById(id);
+    if (!op) return { ok: false, errors: ['Оператор не найден'] };
+    if (state.operators.length <= 1) return { ok: false, errors: ['Должен остаться хотя бы один оператор'] };
+    state.operators = state.operators.filter(function (o) {
+      return o !== op;
+    });
+    addLog('remove', 'Удалён оператор ' + op.id + ' · ' + op.name, '—', '—');
+    save();
+    return { ok: true };
+  }
+
   /* ------------------ ротация ------------------ */
   function rotate() {
     /* Ротация = перепривязка устройств между сотрудниками внутри одной
@@ -671,7 +857,18 @@
   }
 
   function stats() {
-    const s = { total: state.devices.length, in_stock: 0, issued: 0, repair: 0, bound: 0, freeCells: 0, employees: state.employees.length };
+    const s = {
+      total: state.devices.length,
+      in_stock: 0,
+      issued: 0,
+      repair: 0,
+      seized: 0,
+      bound: 0,
+      freeCells: 0,
+      employees: state.employees.length,
+      sessions: state.sessions.length,
+      openSessions: state.sessions.filter(function (x) { return !x.in; }).length
+    };
     state.devices.forEach(function (d) {
       if (s[d.status] !== undefined) s[d.status] += 1;
       if (d.employeeId) s.bound += 1;
@@ -744,6 +941,9 @@
     deviceById: deviceById,
     employeeById: employeeById,
     deviceAt: deviceAt,
+    openSession: openSession,
+    sessionsOf: sessionsOf,
+    heldDeviceOf: heldDeviceOf,
     freeCells: freeCells,
     devicesOfEmployee: devicesOfEmployee,
     upsertDevice: upsertDevice,
@@ -752,9 +952,14 @@
     bindDevice: bindDevice,
     issueDevice: issueDevice,
     returnDevice: returnDevice,
+    seizeDevice: seizeDevice,
     setRepair: setRepair,
     upsertEmployee: upsertEmployee,
     removeEmployee: removeEmployee,
+    actor: actor,
+    operatorById: operatorById,
+    upsertOperator: upsertOperator,
+    removeOperator: removeOperator,
     isAdmin: isAdmin,
     addAdminId: addAdminId,
     removeAdminId: removeAdminId,

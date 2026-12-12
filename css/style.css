@@ -663,6 +663,28 @@ body {
   border: 1px solid rgba(46,230,255,0.24);
 }
 
+/* индикатор смены оператора */
+.shift-chip {
+  display: inline-flex; align-items: center; gap: 9px;
+  padding: 7px 12px 7px 9px; border-radius: 999px;
+  border: 1px solid rgba(61,255,176,0.32);
+  background: rgba(61,255,176,0.09);
+  font-size: 12px;
+}
+.shift-chip[hidden] { display: none !important; }
+.shift-chip .avatar {
+  width: 27px; height: 27px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-family: var(--font-display); font-size: 11px; font-weight: 800; color: #032015;
+  background: linear-gradient(140deg, var(--green), #7ef0c4);
+}
+.shift-chip b { display: block; line-height: 1.15; }
+.shift-chip small { color: var(--muted); font-size: 10px; letter-spacing: 0.05em; }
+.shift-chip .btn { margin-left: 4px; }
+
+.shift-gate .login-card { padding: 38px 32px; }
+.shift-gate .login-icon { color: var(--green); background: rgba(61,255,176,0.12); border-color: rgba(61,255,176,0.4); box-shadow: 0 0 34px rgba(61,255,176,0.28); }
+
 /* ---------- модальные окна ---------- */
 .modal {
   position: fixed; inset: 0; z-index: 80;

@@ -38,6 +38,7 @@
     </div>
 
     <div class="topbar-right">
+      <div class="shift-chip" id="shiftChip"></div>
       <div class="stat-chip" id="statChip"></div>
       <div class="clock" id="clock">--:--:--</div>
       <button class="btn btn--ghost" id="btnAdmin" type="button">Админ</button>
@@ -142,6 +143,26 @@
       <div class="admin-main" id="adminMain"></div>
     </div>
   </section>
+
+  <!-- вход оператора (смена) -->
+  <div class="modal shift-gate" id="shiftGate" hidden>
+    <div class="modal-card login-card" style="width:min(520px,100%)">
+      <div class="login-icon" id="shiftIcon"></div>
+      <h2 class="login-title">Вход в <span class="grad">смену</span></h2>
+      <p class="login-sub">Отсканируйте бейдж оператора — система будет записывать,<br>кто выдал ТСД и кто принял</p>
+      <form class="scan-form" id="shiftForm" style="width:100%; flex-direction:column">
+        <div class="input-wrap" id="shiftWrap">
+          <span id="shiftInputIcon"></span>
+          <input class="scan-input" id="shiftInput" placeholder="ID бейджа оператора" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="form-row" style="justify-content:center; margin-top:12px">
+          <button class="btn btn--primary" type="submit">Войти в смену</button>
+          <button class="btn btn--ghost" type="button" id="shiftAdminBtn">Админ-панель</button>
+        </div>
+      </form>
+      <div class="hint-box" id="shiftHint" style="margin-top:18px"></div>
+    </div>
+  </div>
 
   <div class="toasts" id="toasts"></div>
 

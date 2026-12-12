@@ -61,6 +61,96 @@
   let resetTimer = null;
   let countdownTimer = null;
 
+  /* ------------------ смена оператора (вход по бейджу) ------------------ */
+  const SHIFT_KEY = 'wb_lockers_shift';
+  const shift = { operator: null, startedAt: null };
+
+  function loadShift() {
+    try {
+      const raw = localStorage.getItem(SHIFT_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.operator) {
+          shift.operator = parsed.operator;
+          shift.startedAt = parsed.startedAt;
+          window.WB_OPERATOR = parsed.operator.name + ' (бейдж ' + parsed.operator.id + ')';
+        }
+      }
+    } catch (e) { /* noop */ }
+  }
+
+  function saveShift() {
+    try {
+      if (shift.operator) localStorage.setItem(SHIFT_KEY, JSON.stringify(shift));
+      else localStorage.removeItem(SHIFT_KEY);
+    } catch (e) { /* noop */ }
+  }
+
+  function shiftLogin(op) {
+    shift.operator = { id: op.id, name: op.name, role: op.role };
+    shift.startedAt = WB.nowIso();
+    window.WB_OPERATOR = op.name + ' (бейдж ' + op.id + ')';
+    saveShift();
+    WB.addLog('shift', 'Вход в смену: ' + op.name + ' (бейдж ' + op.id + ')', '—', '—');
+    renderShiftUI();
+  }
+
+  function shiftLogout() {
+    if (!shift.operator) return;
+    const hours = Math.max(0, Math.round((Date.now() - new Date(shift.startedAt).getTime()) / 3600000));
+    WB.addLog('shift', 'Выход из смены: ' + shift.operator.name + ' (бейдж ' + shift.operator.id +
+      '), смена ' + hours + ' ч, вход ' + WB.fmtDateTime(shift.startedAt), '—', '—');
+    shift.operator = null;
+    shift.startedAt = null;
+    window.WB_OPERATOR = '—';
+    saveShift();
+    renderShiftUI();
+  }
+
+  function renderShiftGate() {
+    $('shiftIcon').innerHTML = ICONS.get('badge', 30);
+    $('shiftInputIcon').innerHTML = ICONS.get('scan', 20);
+    $('shiftHint').innerHTML =
+      'Бейджи операторов (' + WB.state.operators.length + '):<br>' +
+      WB.state.operators.map((o) => '<b>' + esc(o.id) + '</b> — ' + esc(o.name) + ' · ' + esc(o.role)).join('<br>');
+  }
+
+  function renderShiftUI() {
+    const gate = $('shiftGate');
+    const chip = $('shiftChip');
+    if (shift.operator) {
+      gate.hidden = true;
+      chip.hidden = false;
+      const parts = shift.operator.name.split(/\s+/);
+      const initials = parts.slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+      const shortName = parts[0] + (parts[1] ? ' ' + parts[1][0] + '.' : '');
+      chip.innerHTML =
+        '<span class="avatar">' + esc(initials) + '</span>' +
+        '<span><b>' + esc(shortName) + '</b><small>смена с ' + esc(String(WB.fmtDateTime(shift.startedAt)).split(' ').pop()) + '</small></span>' +
+        '<button class="btn btn--ghost btn--sm" id="btnShiftOut" type="button">Завершить смену</button>';
+      $('btnShiftOut').addEventListener('click', () => {
+        shiftLogout();
+        UI.toast('Смена закрыта', 'Вы вышли из системы. Хорошей смены!');
+      });
+    } else {
+      gate.hidden = false;
+      chip.hidden = true;
+      renderShiftGate();
+    }
+    updateCells();
+  }
+
+  window.WBShift = {
+    current: function () {
+      return shift.operator;
+    },
+    startedAt: function () {
+      return shift.startedAt;
+    },
+    login: shiftLogin,
+    logout: shiftLogout
+  };
+
   /* ------------------ шкафы: построение сетки ------------------ */
   const cellEls = {};
 
@@ -192,6 +282,7 @@
     const stage = $('stagePanel');
     if (flow.step === 'scan') stage.innerHTML = tplScan();
     else if (flow.step === 'no-devices') stage.innerHTML = tplNoDevices();
+    else if (flow.step === 'blocked') stage.innerHTML = tplBlocked();
     else if (flow.step === 'take') stage.innerHTML = tplTake();
     else if (flow.step === 'return') stage.innerHTML = tplReturn();
     else if (flow.step === 'info') stage.innerHTML = tplInfo();
@@ -235,14 +326,46 @@
   }
 
   function tplNoDevices() {
+    const devices = flow.employee ? WB.devicesOfEmployee(flow.employee.id) : [];
+    const noDevices = devices.length === 0;
     return (
       '<div class="stage">' +
-      '<div class="scan-visual"><div class="pulse-rings"><span></span><span></span><span></span></div>' +
-      '<div class="scan-frame">' + ICONS.get('info', 62) + '</div></div>' +
-      '<h1 class="stage-title">Нет закреплённых устройств</h1>' +
-      '<p class="stage-sub">За сотрудником <b>' + esc(flow.employee ? flow.employee.name : '') + '</b> не закреплено оборудования. Обратитесь к администратору.</p>' +
+      (noDevices
+        ? '<div class="scan-visual"><div class="pulse-rings"><span></span><span></span><span></span></div>' +
+          '<div class="scan-frame">' + ICONS.get('info', 62) + '</div></div>' +
+          '<h1 class="stage-title">Нет закреплённых устройств</h1>' +
+          '<p class="stage-sub">За сотрудником <b>' + esc(flow.employee ? flow.employee.name : '') + '</b> не закреплено оборудования. Обратитесь к администратору.</p>'
+        : '<div class="scan-visual"><div class="pulse-rings"><span></span><span></span><span></span></div>' +
+          '<div class="scan-frame">' + ICONS.get('warn', 62) + '</div></div>' +
+          '<h1 class="stage-title">Устройства недоступны</h1>' +
+          '<p class="stage-sub">Все закреплённые устройства сотрудника <b>' + esc(flow.employee ? flow.employee.name : '') +
+          '</b> сейчас недоступны (в ремонте или изъяты). Обратитесь к администратору.</p>') +
       '<div class="modal-actions" style="justify-content:center">' +
       '<button class="btn btn--primary" id="btnReset">На главный экран</button>' +
+      '</div></div>'
+    );
+  }
+
+  /* экран ограничения: второй ТСД получить нельзя */
+  function tplBlocked() {
+    const d = flow.device;
+    return (
+      '<div class="stage">' +
+      stepsHtml('cell') +
+      empCardHtml() +
+      '<div class="target-box" style="border-color: rgba(255,194,77,0.45); background: radial-gradient(240px 160px at 50% 0%, rgba(255,194,77,0.16), transparent 70%), rgba(30,22,10,0.5)">' +
+      '<div class="target-label" style="color: var(--amber)">У вас уже есть устройство на руках</div>' +
+      '<div class="target-device" style="font-size:16px">' + ICONS.forKind(d.kind, 20) + '<b>' + esc(d.model) + '</b> · ' + esc(d.id) + '</div>' +
+      '<div class="target-meta">' +
+      '<span class="chip chip--warn">' + ICONS.get('clock', 14) + ' получено ' + WB.fmtDateTime(d.issuedAt) + '</span>' +
+      (d.dueAt ? '<span class="chip">' + ICONS.get('rotate', 14) + ' ротация до ' + WB.fmtDate(d.dueAt) + '</span>' : '') +
+      '<span class="chip">' + ICONS.get('back', 14) + ' сдать: ячейка ' + WB.cellText(d.row, d.col) + ' (Шкаф ' + d.locker + ')</span>' +
+      '</div>' +
+      '<div class="target-note">Второй ТСД не выдаётся, пока первый не сдан. Сначала сдайте это устройство —</div>' +
+      '</div>' +
+      '<div class="modal-actions" style="justify-content:center">' +
+      '<button class="btn btn--primary" id="btnGoReturn">' + ICONS.get('back', 18) + ' Сдать это устройство</button>' +
+      '<button class="btn btn--ghost" id="btnReset">На главный экран</button>' +
       '</div></div>'
     );
   }
@@ -398,6 +521,15 @@
     const btnReturnConfirm = $('btnReturnConfirm');
     if (btnReturnConfirm) btnReturnConfirm.addEventListener('click', doReturn);
 
+    const btnGoReturn = $('btnGoReturn');
+    if (btnGoReturn) {
+      btnGoReturn.addEventListener('click', () => {
+        flow.step = 'return';
+        flow.error = '';
+        render();
+      });
+    }
+
     /* быстрый выбор устройства из карточки сотрудника */
     $('stagePanel').querySelectorAll('.chip-btn[data-dev]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -465,19 +597,36 @@
       render();
       return;
     }
-    if (devices.length === 1) {
-      startTake(devices[0], emp);
+
+    /* правило: один сотрудник — одно ТСД, второе нельзя без сдачи первого */
+    const held = WB.heldDeviceOf(emp.id);
+    if (held) {
+      flow.device = held;
+      flow.step = 'blocked';
+      render();
+      return;
+    }
+
+    const free = devices.filter((d) => d.status === 'in_stock');
+    if (!free.length) {
+      flow.step = 'no-devices';
+      render();
+      return;
+    }
+    if (free.length === 1) {
+      startTake(free[0], emp);
       return;
     }
 
     const groups = {};
-    devices.forEach((d) => (groups[d.model] = groups[d.model] || []).push(d));
+    free.forEach((d) => (groups[d.model] = groups[d.model] || []).push(d));
     if (Object.keys(groups).length === 1) {
-      openDevicePicker(groups[Object.keys(groups)[0]], devices[0].model);
+      openDevicePicker(groups[Object.keys(groups)[0]], free[0].model);
+      render();
     } else {
       openModelPicker(groups);
+      render();
     }
-    render();
   }
 
   /* решение по отсканированному устройству */
@@ -703,8 +852,12 @@
       if (!$('successOverlay').hidden) resetFlow();
       return;
     }
-    /* сканер = клавиатура: держим фокус в поле ввода */
+    /* сканер = клавиатура: держим фокус в нужном поле ввода */
     if (!isTyping() && !UI.modalOpen() && $('successOverlay').hidden && $('adminSection').hidden && ev.key.length === 1) {
+      if (!$('shiftGate').hidden && $('shiftInput')) {
+        $('shiftInput').focus();
+        return;
+      }
       const input = $('inputScan') || $('inputDevice');
       if (input) input.focus();
     }
@@ -724,10 +877,39 @@
   function init() {
     $('brandMark').innerHTML = ICONS.get('logo', 25);
     $('brandSub').textContent = WB.settings().campus;
+    loadShift();
     buildLockers();
     render();
+    renderShiftUI();
     tick();
     setInterval(tick, 1000);
+
+    /* вход оператора по бейджу */
+    $('shiftForm').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const input = $('shiftInput');
+      const val = input.value.trim();
+      if (!val) return;
+      const op = WB.operatorById(val);
+      if (!op) {
+        input.value = '';
+        const wrap = $('shiftWrap');
+        wrap.classList.remove('shake');
+        void wrap.offsetWidth;
+        wrap.classList.add('shake');
+        UI.toast('Бейдж не найден', 'ID ' + val + ' не зарегистрирован как оператор', true);
+        return;
+      }
+      input.value = '';
+      shiftLogin(op);
+      UI.toast('Смена открыта', 'Добро пожаловать, ' + op.name);
+      resetFlow();
+    });
+    $('shiftAdminBtn').addEventListener('click', () => $('btnAdmin').click());
+    setTimeout(() => {
+      if (!$('shiftGate').hidden) $('shiftInput').focus();
+    }, 120);
+
     WB.subscribe(() => {
       updateCells();
       if (flow.device) {

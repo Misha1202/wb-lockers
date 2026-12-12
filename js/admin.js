@@ -13,6 +13,8 @@
   const TABS = [
     { id: 'overview', label: 'Обзор', icon: 'chart' },
     { id: 'devices', label: 'Устройства', icon: 'box' },
+    { id: 'cells', label: 'Ячейки', icon: 'grid' },
+    { id: 'shift', label: 'Смена', icon: 'user' },
     { id: 'employees', label: 'Сотрудники', icon: 'users' },
     { id: 'import', label: 'Загрузка', icon: 'upload' },
     { id: 'rotation', label: 'Ротация', icon: 'rotate' },
@@ -23,7 +25,7 @@
 
   let adminId = null;
   let tab = 'overview';
-  const filters = { deviceSearch: '', deviceLocker: '', deviceStatus: '', deviceModel: '', logType: '' };
+  const filters = { deviceSearch: '', deviceLocker: '', deviceStatus: '', deviceModel: '', logType: '', sesSearch: '' };
 
   /* ------------------ вход / выход ------------------ */
   function openAdmin() {
@@ -86,6 +88,8 @@
     const main = $('adminMain');
     if (tab === 'overview') main.innerHTML = tabOverview();
     else if (tab === 'devices') main.innerHTML = tabDevices();
+    else if (tab === 'cells') main.innerHTML = tabCells();
+    else if (tab === 'shift') main.innerHTML = tabShift();
     else if (tab === 'employees') main.innerHTML = tabEmployees();
     else if (tab === 'import') main.innerHTML = tabImport();
     else if (tab === 'rotation') main.innerHTML = tabRotation();
@@ -306,20 +310,73 @@
   }
 
   /* ----- Журнал ----- */
+  function durText(outIso, inIso) {
+    const ms = new Date(inIso || Date.now()).getTime() - new Date(outIso).getTime();
+    const h = Math.round(ms / 3600000);
+    return h < 48 ? h + ' ч' : Math.round(h / 24) + ' дн';
+  }
+
   function tabLogs() {
     const types = [
-      ['', 'Все операции'], ['issue', 'Выдачи'], ['return', 'Возвраты'], ['rotate', 'Ротации'],
-      ['add', 'Добавления'], ['edit', 'Изменения'], ['remove', 'Удаления'], ['repair', 'Ремонт'], ['admin', 'Администрирование']
+      ['', 'Все события'], ['issue', 'Выдачи'], ['return', 'Сдачи'], ['rotate', 'Ротации'],
+      ['add', 'Добавления'], ['edit', 'Изменения'], ['remove', 'Удаления'], ['repair', 'Ремонт'],
+      ['seize', 'Изъятия'], ['admin', 'Администрирование']
     ];
+    const q = (filters.sesSearch || '').trim().toLowerCase();
+    const sessions = WB.state.sessions
+      .slice()
+      .sort((a, b) => new Date(b.out) - new Date(a.out))
+      .filter((s) => {
+        if (!q) return true;
+        const dev = WB.deviceById(s.deviceId);
+        const emp = WB.employeeById(s.employeeId);
+        return (
+          s.deviceId.toLowerCase().includes(q) ||
+          s.employeeId.toLowerCase().includes(q) ||
+          ((dev ? dev.model : '') + ' ' + (emp ? emp.name : '')).toLowerCase().includes(q)
+        );
+      });
     const list = WB.state.logs.filter((l) => !filters.logType || l.type === filters.logType);
+
     return (
-      head('Журнал операций', 'Всего записей: ' + WB.state.logs.length,
-        '<button class="btn btn--danger" data-act="clear-logs">' + ICONS.get('trash', 17) + ' Очистить журнал</button>') +
+      head('Журнал', 'Кто и какое устройство получил, когда сдал: ' + WB.state.sessions.length + ' операций',
+        '<button class="btn btn--danger" data-act="clear-logs">' + ICONS.get('trash', 17) + ' Очистить события</button>') +
+
+      '<div class="card" style="margin-bottom:18px">' +
+      '<h3 class="card-title">' + ICONS.get('history', 18) + ' Операции: получено / сдано</h3>' +
       '<div class="filters">' +
-      '<select class="select" id="flLogType" style="width:auto">' +
+      '<div class="input-wrap">' + ICONS.get('search', 18) + '<input id="flSesSearch" placeholder="Поиск: устройство, модель, сотрудник" value="' + esc(filters.sesSearch || '') + '"></div>' +
+      '</div>' +
+      (sessions.length
+        ? '<div class="table-wrap"><table class="table"><thead><tr>' +
+          '<th>Устройство</th><th>Модель</th><th>Сотрудник</th><th>Получено</th><th>Выдал</th><th>Сдано</th><th>Принял</th><th>На руках</th><th>Статус</th>' +
+          '</tr></thead><tbody>' +
+          sessions.slice(0, 120).map((s) => {
+            const dev = WB.deviceById(s.deviceId);
+            const emp = WB.employeeById(s.employeeId);
+            return (
+              '<tr><td class="mono">' + esc(s.deviceId) + '</td>' +
+              '<td>' + (dev ? ICONS.forKind(dev.kind, 16) + ' ' + esc(dev.model) : '—') + '</td>' +
+              '<td>' + (emp ? esc(emp.name) + ' <span class="mono" style="opacity:.6">(' + esc(emp.id) + ')</span>' : esc(s.employeeId)) + '</td>' +
+              '<td class="mono">' + WB.fmtDateTime(s.out) + '</td>' +
+              '<td>' + esc(s.outBy || '—') + '</td>' +
+              '<td class="mono">' + (s.in ? WB.fmtDateTime(s.in) : '—') + '</td>' +
+              '<td>' + esc(s.inBy || '—') + '</td>' +
+              '<td class="mono">' + durText(s.out, s.in) + '</td>' +
+              '<td>' + (s.in ? '<span class="badge badge--ok">сдано</span>' : '<span class="badge badge--warn">на руках</span>') + '</td></tr>'
+            );
+          }).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty">Операций пока нет</div>') +
+      '</div>' +
+
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('zap', 18) + ' События системы</h3>' +
+      '<div class="filters"><select class="select" id="flLogType" style="width:auto">' +
       types.map((t) => '<option value="' + t[0] + '"' + (filters.logType === t[0] ? ' selected' : '') + '>' + t[1] + '</option>').join('') +
       '</select></div>' +
-      (list.length ? '<div class="log-list">' + list.slice(0, 200).map(logItemHtml).join('') + '</div>' : '<div class="empty">Записей нет</div>')
+      (list.length ? '<div class="log-list">' + list.slice(0, 150).map(logItemHtml).join('') + '</div>' : '<div class="empty">Записей нет</div>') +
+      '</div>'
     );
   }
 
@@ -533,6 +590,309 @@
     UI.toast('Загрузка завершена', 'Добавлено ' + added + ' устройств' + (errors.length ? ', ошибок ' + errors.length : ''), !!errors.length);
   }
 
+  /* ----- Ячейки: загрузка и изъятие ТСД ----- */
+  const cellOps = {
+    mode: 'load', /* load | seize */
+    cell: { locker: 1, row: 'A', col: 1 },
+    loaded: []
+  };
+
+  function cellsMapHtml() {
+    return WB.LOCKERS.map((locker) => {
+      const head =
+        '<div class="corner"></div>' +
+        WB.COLS.map((c) => '<div class="col-head' + (c % 2 === 1 ? ' is-pair-start' : '') + '">' + c + '</div>').join('');
+      let body = '';
+      WB.ROWS.forEach((row) => {
+        body += '<div class="row-head">' + row + '</div>';
+        WB.COLS.forEach((col) => {
+          const dev = WB.deviceAt(locker, row, col);
+          let cls = 'cell';
+          if (col % 2 === 1) cls += ' is-pair-start';
+          if (dev) {
+            cls += dev.status === 'issued' ? ' is-issued' : dev.status === 'repair' ? ' is-repair' : ' is-occupied';
+          }
+          const sel = cellOps.cell && cellOps.cell.locker === locker && cellOps.cell.row === row && cellOps.cell.col === col;
+          if (sel) cls += ' is-target';
+          const tag = dev ? dev.id : 'свободно';
+          body +=
+            '<div class="' + cls + '" data-locker="' + locker + '" data-row="' + row + '" data-col="' + col + '" title="' + esc(tag) + '">' +
+            '<span class="cell-dot"></span><span class="cell-tag">' + row + col + '</span></div>';
+        });
+      });
+      return (
+        '<div class="locker panel" style="margin-bottom:14px">' +
+        '<div class="locker-head"><div class="locker-title">' + ICONS.get('layers', 18) + ' ШКАФ ' + locker + '</div>' +
+        '<div class="locker-meta"><span class="locker-pill">клик по ячейке = ' + (cellOps.mode === 'load' ? 'выбор' : 'изъятие') + '</span></div></div>' +
+        '<div class="grid-wrap"><div class="grid">' + head + body + '</div></div></div>'
+      );
+    }).join('');
+  }
+
+  function tabCells() {
+    const sel = cellOps.cell;
+    const selDev = sel ? WB.deviceAt(sel.locker, sel.row, sel.col) : null;
+
+    const loadPanel =
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('upload', 18) + ' Загрузить ТСД в ячейку</h3>' +
+      '<div class="hint-box" style="margin-bottom:12px">Выберите ячейку на карте, отсканируйте ТСД — он будет закреплён за этой ячейкой. ' +
+      'Дальше ячейка переключится на следующую свободную, можно загружать подряд.</div>' +
+      '<div class="form-grid">' +
+      '<div class="field"><label class="field-label" for="loadModel">Модель (для нового ТСД)</label>' +
+      '<input class="input" id="loadModel" list="modelList2" placeholder="Zebra TC52">' +
+      '<datalist id="modelList2">' + WB.DEMO_MODELS.map((m) => '<option value="' + esc(m.model) + '">').join('') + '</datalist></div>' +
+      '<div class="field"><label class="field-label" for="loadKind">Тип</label><select class="select" id="loadKind">' +
+      Object.keys(WB.KINDS).map((k) => '<option value="' + k + '"' + (k === 'td' ? ' selected' : '') + '>' + WB.KINDS[k].label + '</option>').join('') +
+      '</select></div>' +
+      '<div class="field"><label class="field-label" for="loadNote">Примечание</label>' +
+      '<input class="input" id="loadNote" placeholder="смена / участок / серия"></div>' +
+      '</div>' +
+      '<div class="target-box" style="margin:14px 0; padding:14px 16px">' +
+      '<div class="target-label">Выбранная ячейка</div>' +
+      '<div style="font-family:var(--font-display); font-size:22px; letter-spacing:0.06em">' +
+      'ШКАФ ' + sel.locker + ' · ' + WB.cellText(sel.row, sel.col) +
+      (selDev ? ' <span class="badge badge--warn">занята: ' + esc(selDev.id) + '</span>' : ' <span class="badge badge--ok">свободна</span>') +
+      '</div></div>' +
+      '<form class="scan-form" id="loadForm" autocomplete="off" style="width:100%">' +
+      '<div class="input-wrap" id="wrapLoad">' + ICONS.get('scan', 20) +
+      '<input class="scan-input" id="loadScan" placeholder="Сканируйте ID ТСД" spellcheck="false"></div>' +
+      '<button class="btn btn--primary" type="submit">Закрепить</button>' +
+      '</form>' +
+      (cellOps.loaded.length
+        ? '<div class="log-list" style="margin-top:14px">' + cellOps.loaded.slice(0, 6).map((l) =>
+            '<div class="log-item"><span class="log-dot log-dot--return"></span><div><div><b>' + esc(l.id) + '</b> · ' + esc(l.model) + '</div>' +
+            '<div class="log-time">ячейка ' + esc(l.cell) + ' · ' + esc(l.ts) + '</div></div></div>').join('') + '</div>'
+        : '<div class="hint-box" style="margin-top:12px">В этой сессии ещё ничего не загружено</div>') +
+      '</div>';
+
+    const seizePanel =
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('warn', 18) + ' Изъять ТСД из ячейки</h3>' +
+      '<div class="hint-box" style="margin-bottom:12px">Выберите занятую ячейку на карте — появится окно с <b>моделью и номером</b> ТСД, ' +
+      'которое нужно изъять. Кнопка «Изъять» убирает устройство из ячейки и снимает закрепление.</div>' +
+      (selDev
+        ? '<div class="target-box" style="padding:14px 16px"><div class="target-label">Ячейка ' + WB.cellText(sel.row, sel.col) + ' (Шкаф ' + sel.locker + ')</div>' +
+          '<div class="target-device" style="font-size:15px">' + ICONS.forKind(selDev.kind, 19) + '<b>' + esc(selDev.model) + '</b> · ' + esc(selDev.id) + '</div></div>' +
+          '<div class="modal-actions" style="margin-top:12px">' +
+          '<button class="btn btn--ghost" data-act="mode-load">Отмена</button>' +
+          '<button class="btn btn--danger" data-act="seize-run" data-id="' + esc(selDev.id) + '">' + ICONS.get('warn', 17) + ' Изъять ТСД</button></div>'
+        : '<div class="empty">Выберите занятую ячейку на карте</div>') +
+      '</div>';
+
+    return (
+      head('Ячейки', 'Загрузка ТСД в ячейки и изъятие: сканируйте или кликайте по карте') +
+      '<div class="form-row" style="margin-bottom:16px">' +
+      '<button class="btn ' + (cellOps.mode === 'load' ? 'btn--primary' : 'btn--ghost') + '" data-act="mode-load">' + ICONS.get('upload', 17) + ' Загрузить в ячейку</button>' +
+      '<button class="btn ' + (cellOps.mode === 'seize' ? 'btn--primary' : 'btn--ghost') + '" data-act="mode-seize">' + ICONS.get('warn', 17) + ' Изъять ТСД</button>' +
+      '<button class="btn btn--ghost" data-act="next-free">' + ICONS.get('refresh', 17) + ' Следующая свободная ячейка</button>' +
+      '</div>' +
+      '<div class="split">' +
+      '<div>' + (cellOps.mode === 'load' ? loadPanel : seizePanel) + '</div>' +
+      '<div id="cellsMap">' + cellsMapHtml() + '</div>' +
+      '</div>'
+    );
+  }
+
+  /* изъятие: окно подтверждения с моделью и номером */
+  function seizeModal(devId) {
+    const dev = WB.deviceById(devId);
+    if (!dev) {
+      UI.toast('Не найдено', 'Устройство ' + devId + ' отсутствует', true);
+      return;
+    }
+    const emp = dev.employeeId ? WB.employeeById(dev.employeeId) : null;
+    UI.openModal(
+      'Изъять ТСД из ячейки?',
+      'Шкаф ' + dev.locker + ' · ряд ' + dev.row + ' · позиция ' + dev.col,
+      '<div class="target-box" style="padding:18px">' +
+      '<div class="target-label">Устройство в ячейке</div>' +
+      '<div class="target-device" style="font-size:18px">' + ICONS.forKind(dev.kind, 22) + '<b>' + esc(dev.model) + '</b> · ' + esc(dev.id) + '</div>' +
+      '<div class="target-meta">' +
+      '<span class="chip">' + ICONS.get('grid', 14) + ' ячейка ' + WB.cellText(dev.row, dev.col) + '</span>' +
+      '<span class="chip">' + ICONS.get('box', 14) + ' статус: ' + esc(WB.STATUS[dev.status].label) + '</span>' +
+      (emp ? '<span class="chip">' + ICONS.get('user', 14) + ' закреплён: <b>' + esc(emp.name) + '</b></span>' : '') +
+      '</div>' +
+      '<div class="target-note">Устройство будет изъято из ячейки, ячейка освободится, закрепление снимется</div>' +
+      '</div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn--ghost" id="seizeCancel" type="button">Отмена</button>' +
+      '<button class="btn btn--danger" id="seizeConfirm" type="button">' + ICONS.get('warn', 17) + ' Изъять</button>' +
+      '</div>'
+    );
+    $('seizeCancel').addEventListener('click', () => UI.closeModal());
+    $('seizeConfirm').addEventListener('click', () => {
+      const res = WB.seizeDevice(dev.id);
+      UI.closeModal();
+      if (!res.ok) UI.toast('Ошибка', res.errors.join('. '), true);
+      else {
+        UI.toast('ТСД изъят', dev.model + ' · ' + dev.id + ' — ячейка ' + WB.cellText(dev.row, dev.col) + ' освобождена');
+        renderTab();
+      }
+    });
+  }
+
+  function loadSubmit() {
+    const input = $('loadScan');
+    const id = input.value.trim();
+    if (!id) return;
+    const cell = cellOps.cell;
+    if (!cell) {
+      UI.toast('Ячейка не выбрана', 'Кликните по ячейке на карте', true);
+      return;
+    }
+    const existing = WB.deviceById(id);
+    if (existing && existing.status === 'issued') {
+      input.value = '';
+      UI.toast('Нельзя загрузить', 'Устройство ' + id + ' находится на руках у сотрудника — сначала сдайте его', true);
+      return;
+    }
+    const clash = WB.deviceAt(cell.locker, cell.row, cell.col);
+    if (clash && clash.id !== id) {
+      input.value = '';
+      UI.toast('Ячейка занята', 'В ячейке ' + WB.cellText(cell.row, cell.col) + ' уже лежит ' + clash.id + ' — изымите его или выберите другую ячейку', true);
+      return;
+    }
+
+    const res = WB.upsertDevice({
+      id: id,
+      model: $('loadModel').value || (existing ? existing.model : '') || 'Без модели',
+      kind: $('loadKind').value,
+      note: $('loadNote').value,
+      locker: cell.locker,
+      row: cell.row,
+      col: cell.col,
+      status: 'in_stock',
+      employeeId: existing ? existing.employeeId : ''
+    });
+
+    if (!res.ok) {
+      input.value = '';
+      UI.toast('Не удалось загрузить', res.errors.join('. '), true);
+      return;
+    }
+
+    cellOps.loaded.unshift({
+      id: res.device.id,
+      model: res.device.model,
+      cell: 'Шкаф ' + res.device.locker + ' · ' + WB.cellText(res.device.row, res.device.col),
+      ts: WB.fmtDateTime(WB.nowIso())
+    });
+    input.value = '';
+
+    /* авто-переход на следующую свободную ячейку */
+    const free = WB.freeCells();
+    const next = free.find((c) => c.locker === cell.locker) || free[0];
+    if (next) cellOps.cell = next;
+
+    UI.toast('ТСД загружен', res.device.id + ' → Шкаф ' + cell.locker + ' · ' + WB.cellText(cell.row, cell.col));
+    renderTab();
+    const again = $('loadScan');
+    if (again) again.focus();
+  }
+
+  function onCellOpClick(locker, row, col) {
+    const dev = WB.deviceAt(locker, row, col);
+    if (cellOps.mode === 'load') {
+      if (dev) {
+        UI.toast('Ячейка занята', 'В ней ' + dev.id + ' (' + dev.model + '). Освободите её кнопкой «Изъять ТСД»', true);
+        return;
+      }
+      cellOps.cell = { locker: locker, row: row, col: col };
+      renderTab();
+      const again = $('loadScan');
+      if (again) again.focus();
+    } else {
+      if (!dev) {
+        UI.toast('Ячейка свободна', 'В ней нет устройства', true);
+        return;
+      }
+      cellOps.cell = { locker: locker, row: row, col: col };
+      renderTab();
+      seizeModal(dev.id);
+    }
+  }
+
+  /* ----- Смена: операторы и атрибуция ----- */
+  function tabShift() {
+    const cur = window.WBShift ? window.WBShift.current() : null;
+    const started = window.WBShift ? window.WBShift.startedAt() : null;
+    const s = WB.stats();
+    const shiftLogs = WB.state.logs.filter((l) => l.type === 'shift');
+    const recent = WB.state.sessions.filter((x) => x.outBy && x.outBy !== '—').length;
+
+    return (
+      head('Смена', 'Вход по бейджу: кто выдал ТСД и кто принял — фиксируется в каждой операции',
+        '<button class="btn btn--primary" data-act="add-operator">' + ICONS.get('plus', 17) + ' Добавить оператора</button>') +
+      '<div class="stat-cards">' +
+      statCard('Операторов', WB.state.operators.length, 'доступов по бейджу', 'info') +
+      statCard('Смена', cur ? 'открыта' : 'закрыта', cur ? esc(cur.name) : 'оператор не вошёл', cur ? 'ok' : 'warn') +
+      statCard('Выдач на руках', s.openSessions + ' / ' + s.sessions, 'текущих / всего операций', 'violet') +
+      statCard('Атрибуция', recent, 'операций с указанием оператора', 'ok') +
+      '</div>' +
+      '<div class="split">' +
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('user', 18) + ' Текущая смена</h3>' +
+      (cur
+        ? '<div class="emp-card"><div class="emp-avatar">' + esc(cur.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()) + '</div>' +
+          '<div class="emp-meta"><div class="emp-name">' + esc(cur.name) + '</div>' +
+          '<div class="emp-role">бейдж ' + esc(cur.id) + ' · ' + esc(cur.role) + ' · вход ' + WB.fmtDateTime(started) + '</div></div>' +
+          '<button class="btn btn--danger btn--sm" data-act="shift-out">Завершить смену</button></div>'
+        : '<div class="empty">Смена не открыта. Операторы входят по бейджу на главном экране.</div>') +
+      '<h3 class="card-title" style="margin-top:18px">' + ICONS.get('shield', 18) + ' Операторы (' + WB.state.operators.length + ')</h3>' +
+      '<div class="table-wrap"><table class="table" style="min-width:520px"><thead><tr>' +
+      '<th>Бейдж</th><th>ФИО</th><th>Роль</th><th></th></tr></thead><tbody>' +
+      WB.state.operators.map((o) =>
+        '<tr><td class="mono">' + esc(o.id) + '</td>' +
+        '<td>' + esc(o.name) + '</td>' +
+        '<td style="opacity:.75">' + esc(o.role) + '</td>' +
+        '<td><div class="table-actions">' +
+        '<button class="btn btn--ghost btn--sm" data-act="edit-operator" data-id="' + esc(o.id) + '">' + ICONS.get('edit', 15) + '</button>' +
+        '<button class="btn btn--danger btn--sm" data-act="del-operator" data-id="' + esc(o.id) + '">' + ICONS.get('trash', 15) + '</button>' +
+        '</div></td></tr>'
+      ).join('') +
+      '</tbody></table></div>' +
+      '</div>' +
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('history', 18) + ' Входы и выходы</h3>' +
+      (shiftLogs.length
+        ? '<div class="log-list">' + shiftLogs.slice(0, 14).map(logItemHtml).join('') + '</div>'
+        : '<div class="empty">Смены пока не открывались</div>') +
+      '</div></div>'
+    );
+  }
+
+  function operatorModal(existingId) {
+    const o = existingId ? WB.operatorById(existingId) : null;
+    UI.openModal(
+      o ? 'Оператор ' + o.id : 'Новый оператор',
+      'Оператор входит в систему по ID бейджа',
+      '<form id="opForm"><div class="form-grid">' +
+      '<div class="field"><label class="field-label" for="opId">ID бейджа</label>' +
+      '<input class="input" id="opId" value="' + esc(o ? o.id : '') + '" placeholder="200005"></div>' +
+      '<div class="field"><label class="field-label" for="opName">ФИО</label>' +
+      '<input class="input" id="opName" value="' + esc(o ? o.name : '') + '" placeholder="Иванов Иван Иванович"></div>' +
+      '<div class="field"><label class="field-label" for="opRole">Роль</label>' +
+      '<input class="input" id="opRole" value="' + esc(o ? o.role : '') + '" placeholder="Оператор выдачи"></div>' +
+      '</div><div class="modal-actions" style="margin-top:16px">' +
+      '<button class="btn btn--ghost" type="button" id="modalCancel">Отмена</button>' +
+      '<button class="btn btn--primary" type="submit">' + ICONS.get('save', 17) + ' Сохранить</button>' +
+      '</div></form>'
+    );
+    $('opForm').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const res = WB.upsertOperator({ id: $('opId').value, name: $('opName').value, role: $('opRole').value });
+      if (!res.ok) {
+        UI.toast('Не удалось сохранить', res.errors.join('. '), true);
+        return;
+      }
+      UI.closeModal();
+      UI.toast('Сохранено', res.operator.name + ' (бейдж ' + res.operator.id + ')');
+      renderTab();
+    });
+    $('modalCancel').addEventListener('click', () => UI.closeModal());
+  }
+
   /* ----- Google Таблицы ----- */
   const APPS_SCRIPT_SNIPPET =
     'function doPost(e) {\n' +
@@ -557,6 +917,12 @@
     '      emp.clear();\n' +
     '      (data.employees || []).forEach(function (r) { emp.appendRow(r); });\n' +
     '      emp.setFrozenRows(1);\n' +
+    '      if (data.sessions) {\n' +
+    '        const ops = ss.getSheetByName("Операции") || ss.insertSheet("Операции");\n' +
+    '        ops.clear();\n' +
+    '        data.sessions.forEach(function (r) { ops.appendRow(r); });\n' +
+    '        ops.setFrozenRows(1);\n' +
+    '      }\n' +
     '    }\n' +
     '    return ContentService.createTextOutput(JSON.stringify({ ok: true }))\n' +
     '      .setMimeType(ContentService.MimeType.JSON);\n' +
@@ -657,10 +1023,10 @@
             renderTab();
           }
         } else if (act === 'clear-logs') {
-          if (confirm('Очистить журнал операций?')) {
+          if (confirm('Очистить события журнала? Таблица операций (получено/сдано) сохранится.')) {
             WB.state.logs.length = 0;
             WB.save();
-            UI.toast('Журнал очищен', '');
+            UI.toast('События очищены', 'Операции «получено / сдано» не затронуты');
             renderTab();
           }
         } else if (act === 'add-admin') {
@@ -714,6 +1080,41 @@
           } else {
             done();
           }
+        } else if (act === 'mode-load') {
+          cellOps.mode = 'load';
+          renderTab();
+        } else if (act === 'mode-seize') {
+          cellOps.mode = 'seize';
+          renderTab();
+        } else if (act === 'next-free') {
+          const free = WB.freeCells();
+          if (!free.length) {
+            UI.toast('Нет свободных ячеек', 'Все слоты заняты', true);
+          } else {
+            cellOps.cell = free[0];
+            cellOps.mode = 'load';
+            UI.toast('Ячейка выбрана', 'Шкаф ' + free[0].locker + ' · ' + WB.cellText(free[0].row, free[0].col));
+            renderTab();
+          }
+        } else if (act === 'seize-run') {
+          seizeModal(id);
+        } else if (act === 'add-operator') {
+          operatorModal(null);
+        } else if (act === 'edit-operator') {
+          operatorModal(id);
+        } else if (act === 'del-operator') {
+          if (confirm('Удалить оператора ' + id + '?')) {
+            const res = WB.removeOperator(id);
+            if (!res.ok) UI.toast('Ошибка', res.errors.join('. '), true);
+            else {
+              UI.toast('Удалён', 'Оператор ' + id + ' больше не сможет войти по бейджу');
+              renderTab();
+            }
+          }
+        } else if (act === 'shift-out') {
+          window.WBShift.logout();
+          UI.toast('Смена закрыта', 'Операции теперь не будут привязаны к вам');
+          renderTab();
         }
       });
     });
@@ -738,6 +1139,34 @@
     if (flModel) flModel.addEventListener('change', () => { filters.deviceModel = flModel.value; renderTab(); });
     const flLogType = $('flLogType');
     if (flLogType) flLogType.addEventListener('change', () => { filters.logType = flLogType.value; renderTab(); });
+
+    const flSesSearch = $('flSesSearch');
+    if (flSesSearch) {
+      flSesSearch.addEventListener('input', () => {
+        filters.sesSearch = flSesSearch.value;
+        const pos = flSesSearch.selectionStart;
+        renderTab();
+        const again = $('flSesSearch');
+        again.focus();
+        again.setSelectionRange(pos, pos);
+      });
+    }
+
+    /* вкладка «Ячейки»: форма загрузки и карта */
+    const loadForm = $('loadForm');
+    if (loadForm) {
+      loadForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        loadSubmit();
+      });
+    }
+
+    const cellsMap = $('cellsMap');
+    if (cellsMap) {
+      cellsMap.querySelectorAll('.cell').forEach((el) => {
+        el.addEventListener('click', () => onCellOpClick(+el.dataset.locker, el.dataset.row, +el.dataset.col));
+      });
+    }
 
     /* формы настроек и ротации */
     const settingsForm = $('settingsForm');
