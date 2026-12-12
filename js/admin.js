@@ -453,8 +453,8 @@
       '<form id="settingsForm" class="form-grid">' +
       '<div class="field"><label class="field-label" for="setCampus">Название площадки</label>' +
       '<input class="input" id="setCampus" value="' + esc(s.campus) + '"></div>' +
-      '<div class="field"><label class="field-label" for="setReset">Автосброс экрана, сек</label>' +
-      '<input class="input" id="setReset" type="number" min="3" max="120" value="' + s.autoResetSec + '"></div>' +
+      '<div class="field"><label class="field-label" for="setReset">Автосброс экрана, сек (0 — экран успеха не показывать)</label>' +
+      '<input class="input" id="setReset" type="number" min="0" max="10" value="' + s.autoResetSec + '"></div>' +
       '<div class="field"><label class="field-label" for="setRotDays2">Период ротации, дней</label>' +
       '<input class="input" id="setRotDays2" type="number" min="1" max="365" value="' + s.rotationDays + '"></div>' +
       '<div class="field" style="justify-content:flex-end"><button class="btn btn--primary" type="submit">' + ICONS.get('save', 17) + ' Сохранить</button></div>' +

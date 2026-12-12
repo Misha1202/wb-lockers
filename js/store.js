@@ -251,7 +251,9 @@
 
   function migrate(st) {
     if (!st.settings) st.settings = seed().settings;
-    if (st.settings.autoResetSec === 10) st.settings.autoResetSec = 3; /* короткий экран успеха */
+    /* авто-сброс экрана: допустимо 0–10 сек; вылезшие за диапазон приводим к 3 */
+    const ars = Number(st.settings.autoResetSec);
+    if (isNaN(ars) || ars < 0 || ars > 10) st.settings.autoResetSec = 3;
     if (!st.settings.gsheet) {
       st.settings.gsheet = { url: '', enabled: false, logOps: true, syncInventory: true, lastSync: null, lastResult: '' };
     }
@@ -727,7 +729,7 @@
     }
     if (patch.autoResetSec !== undefined) {
       const n2 = parseInt(patch.autoResetSec, 10);
-      if (isNaN(n2) || n2 < 3 || n2 > 120) return { ok: false, errors: ['Авто-сброс: 3–120 секунд'] };
+      if (isNaN(n2) || n2 < 0 || n2 > 10) return { ok: false, errors: ['Авто-сброс: 0–10 секунд (0 — экран успеха не показывается)'] };
       s.autoResetSec = n2;
     }
     addLog('admin', 'Обновлены настройки системы', '—', '—');

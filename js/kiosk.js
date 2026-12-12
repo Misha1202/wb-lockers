@@ -860,6 +860,19 @@
 
   /* ------------------ окно результата ------------------ */
   function showSuccess(opts) {
+    /* авто-сброс 0 секунд = экран успеха вообще не показываем:
+       звук + короткое уведомление, и сразу снова шаг 1 — никаких лишних движений */
+    const sec = Number(WB.settings().autoResetSec);
+    if (!sec) {
+      resetFlow();
+      beep(opts.error ? 'error' : 'ok');
+      UI.toast(
+        opts.error ? 'Не получилось' : (opts.title || 'Готово'),
+        String(opts.sub || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+      );
+      return;
+    }
+
     const overlay = $('successOverlay');
     overlay.classList.toggle('is-error', !!opts.error);
 
@@ -884,7 +897,7 @@
     clearInterval(countdownTimer);
     clearTimeout(resetTimer);
 
-    let left = WB.settings().autoResetSec || 3;
+    let left = sec;
     $('successCountdown').textContent = 'Автоматический сброс через ' + left + ' с';
     countdownTimer = setInterval(() => {
       left -= 1;
