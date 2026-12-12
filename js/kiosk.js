@@ -402,7 +402,7 @@
       (flow.step === 'return' ? 'Положите в ячейку и отсканируйте ТСД ещё раз' :
         flow.step === 'info' ? 'Устройство хранится в этой ячейке' :
         flow.step === 'blocked' ? 'Получено ' + WB.fmtDateTime(d.issuedAt) + ' · сначала сдайте его' :
-        'Возьмите из ячейки ' + WB.cellText(d.row, d.col) + ' и отсканируйте ТСД') +
+        'ТСД подобран автоматически (ротация) — возьмите из ячейки ' + WB.cellText(d.row, d.col) + ' и отсканируйте его') +
       (d.dueAt && flow.step !== 'blocked' ? ' · ротация ' + (rot < 0 ? 'просрочена' : WB.fmtDate(d.dueAt)) : '') +
       (emp && flow.step !== 'blocked' ? ' · закреплён: ' + esc(emp.name) : '') +
       '</div></div>' +
@@ -441,13 +441,13 @@
   /* ------------------ рендер блока управления ------------------ */
   function render() {
     const step = flow.step;
-    const activeStep = step === 'scan' ? 0 : step === 'take' || step === 'return' || step === 'info' || step === 'blocked' || step === 'take-any' ? 1 : 2;
+    const activeStep = step === 'scan' ? 0 : step === 'take' || step === 'return' || step === 'info' || step === 'blocked' ? 1 : 2;
 
     $('stepsRail').innerHTML = stepsRailHtml(activeStep);
 
     const titles = {
       scan: 'Отсканируйте <span class="grad">бейдж сотрудника или ТСД</span>',
-      'take-any': 'Отсканируйте <span class="grad">ТСД, который выдаёте</span>',
+      'no-devices': 'Нет свободных ТСД',
       blocked: 'Второй ТСД получить нельзя — сначала сдайте первый',
       take: 'Возьмите устройство и <span class="grad">отсканируйте его</span>',
       return: 'Положите устройство в ячейку и <span class="grad">подтвердите сканом</span>',
@@ -457,7 +457,6 @@
 
     const placeholders = {
       scan: 'Бейдж сотрудника или ID ТСД',
-      'take-any': 'ID ТСД для выдачи',
       blocked: 'Сканируйте ТСД, чтобы сдать его',
       take: 'Сканируйте ID устройства для подтверждения',
       return: 'Сканируйте ТСД ещё раз для подтверждения сдачи',
@@ -472,9 +471,8 @@
     $('controlMsg').innerHTML = flow.error
       ? '<div class="msg msg--error">' + ICONS.get('warn', 15) + ' ' + esc(flow.error) + '</div>'
       : '<div class="msg msg--hint">' + ICONS.get('info', 15) +
-        (step === 'scan' ? ' Одно поле для всех операций: выдача, сдача, проверка — просто сканируйте. Любой бейдж подойдёт, сотрудник не обязан быть в системе' :
-         step === 'take-any' ? ' Можно выдать любой ТСД из шкафа — просто отсканируйте его' :
-         step === 'take' ? ' Если в руках не то устройство — сканируйте нужное' :
+        (step === 'scan' ? ' Одно поле для всех операций: бейдж сотрудника → система сама подберёт и подсветит ТСД по ротации' :
+         step === 'take' ? ' ТСД выбран автоматически: дольше всего не использовался — если в руках другое, отсканируйте нужное' :
          step === 'return' ? ' Можно подтвердить кнопкой «Устройство сдано»' : '') +
         '</div>';
 
@@ -483,7 +481,6 @@
     if (submitBtn) {
       submitBtn.innerHTML =
         step === 'take' || step === 'return' ? ICONS.get('check', 16) + ' Подтвердить' :
-        step === 'take-any' ? ICONS.get('check', 16) + ' Выдать' :
         ICONS.get('arrow', 16) + ' Продолжить';
     }
 
@@ -596,27 +593,42 @@
       return;
     }
 
-    const free = devices.filter((d) => d.status === 'in_stock');
-    if (!free.length) {
-      /* закреплённых устройств нет — выдаём любой ТСД из шкафа */
-      flow.device = null;
-      flow.step = 'take-any';
-      render();
-      return;
+    /* варианты: свободные закреплённые, иначе любой ТСД из шкафа (ротация) */
+    let pool = devices.filter((d) => d.status === 'in_stock');
+    if (!pool.length) {
+      pool = WB.state.devices.filter((d) => d.status === 'in_stock');
     }
-    if (free.length === 1) {
-      startTake(free[0], emp);
+    if (!pool.length) {
+      flow.device = null;
+      flow.step = 'no-devices';
+      flow.error = 'В шкафах нет свободных ТСД — все устройства на руках или в ремонте';
+      render();
       return;
     }
 
     const groups = {};
-    free.forEach((d) => (groups[d.model] = groups[d.model] || []).push(d));
-    if (Object.keys(groups).length === 1) {
-      openDevicePicker(groups[Object.keys(groups)[0]], free[0].model);
-    } else {
+    pool.forEach((d) => (groups[d.model] = groups[d.model] || []).push(d));
+    const models = Object.keys(groups);
+    if (models.length > 1) {
+      /* несколько моделей — оператор выбирает модель, конкретный ТСД подберёт система */
       openModelPicker(groups);
+    } else {
+      autoTake(models[0], emp);
     }
     render();
+  }
+
+  /* система сама решает, КАКОЙ ТСД выдать: дольше всего не использовался (ротация) */
+  function autoTake(model, emp) {
+    const dev = WB.pickDeviceFor(emp.id, { model: model });
+    if (!dev) {
+      flow.device = null;
+      flow.step = 'no-devices';
+      flow.error = 'Нет свободных ТСД' + (model ? ' модели ' + model : '') + ' для выдачи';
+      render();
+      return;
+    }
+    startTake(dev, emp);
   }
 
   function startDeviceFlow(dev) {
@@ -678,34 +690,7 @@
     $('modalBody').querySelectorAll('.model-card').forEach((btn) => {
       btn.addEventListener('click', () => {
         UI.closeModal();
-        const list = groups[btn.dataset.model];
-        if (list.length === 1) startTake(list[0], flow.employee);
-        else openDevicePicker(list, btn.dataset.model);
-      });
-    });
-  }
-
-  function openDevicePicker(list, model) {
-    const rows = list
-      .map((d) => {
-        const rot = WB.daysLeft(d.dueAt);
-        return (
-          '<button class="model-card" type="button" data-id="' + esc(d.id) + '">' +
-          '<div class="model-card-icon">' + ICONS.forKind(d.kind, 22) + '</div>' +
-          '<div class="model-card-name">' + esc(d.id) + '</div>' +
-          '<div class="model-card-meta">Шкаф ' + d.locker + ' · ячейка ' + WB.cellText(d.row, d.col) +
-          ' · ' + esc(WB.STATUS[d.status].label) + (d.dueAt ? ' · ротация ' + (rot < 0 ? 'просрочена' : WB.fmtDate(d.dueAt)) : '') + '</div>' +
-          '</button>'
-        );
-      })
-      .join('');
-
-    UI.openModal('Выберите устройство', model + ' — закреплено несколько штук', '<div class="model-grid">' + rows + '</div>');
-
-    $('modalBody').querySelectorAll('.model-card').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        UI.closeModal();
-        startTake(WB.deviceById(btn.dataset.id), flow.employee);
+        autoTake(btn.dataset.model, flow.employee);
       });
     });
   }
@@ -719,39 +704,6 @@
     flow.error = '';
 
     const step = flow.step;
-
-    /* выдача любому бейджу: скан любого доступного ТСД = сразу выдача */
-    if (step === 'take-any') {
-      const dev = WB.deviceById(value);
-      input.value = '';
-      if (!dev) {
-        fail('Устройство с ID «' + value + '» не найдено в базе');
-        return;
-      }
-      if (dev.status === 'issued') {
-        const holder = WB.employeeById(dev.employeeId);
-        fail(dev.id + ' уже на руках' + (holder ? ': ' + holder.name : '') + ' — сначала сдача');
-        return;
-      }
-      if (dev.status !== 'in_stock') {
-        fail(dev.id + ' недоступно для выдачи: ' + WB.STATUS[dev.status].label);
-        return;
-      }
-      const res = WB.issueDevice(dev.id, flow.employee.id);
-      if (!res.ok) {
-        fail(res.errors.join('. '));
-        return;
-      }
-      flow.device = dev;
-      render();
-      showSuccess({
-        title: 'Устройство выдано',
-        sub: dev.model + ' · ' + dev.id + '<br>Взято из ячейки ' + WB.cellText(dev.row, dev.col) + ' (Шкаф ' + dev.locker + ')<br>' +
-          'Сотрудник: ' + esc(flow.employee.name) + ' · ID ' + esc(flow.employee.id) + '<br>Ротация: ' + WB.fmtDate(dev.dueAt),
-        btnText: 'Новый скан'
-      });
-      return;
-    }
 
     if (step === 'take' || step === 'return') {
       const dev = WB.deviceById(value);

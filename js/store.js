@@ -869,6 +869,38 @@
       });
   }
 
+  /* ------------------ подбор ТСД с учётом ротации ------------------ */
+  /* когда устройство выходило в последний раз (0 — не брали никогда) */
+  function lastUsedAt(id) {
+    const ops = sessionsOf(id, 'device');
+    return ops.length ? new Date(ops[0].out).getTime() : 0;
+  }
+
+  /* подобрать ТСД: дольше всего не использовался → получает его.
+     Так устройства равномерно «расходятся» по смене (ротация). */
+  function pickDeviceFor(empId, opts) {
+    const model = opts && opts.model ? opts.model : null;
+    const kinds = opts && opts.kind ? opts.kind : null;
+    const pool = state.devices.filter(function (d) {
+      if (d.status !== 'in_stock') return false;
+      if (model && d.model !== model) return false;
+      if (kinds && d.kind !== kinds) return false;
+      return true;
+    });
+    if (!pool.length) return null;
+
+    const ranked = pool
+      .map(function (d) {
+        return { dev: d, last: lastUsedAt(d.id), count: sessionsOf(d.id, 'device').length };
+      })
+      .sort(function (a, b) {
+        /* 1) давность использования; 2) сколько раз брали; 3) стабильный случай */
+        if (a.last !== b.last) return a.last - b.last;
+        if (a.count !== b.count) return a.count - b.count;
+        return a.dev.id < b.dev.id ? -1 : 1;
+      });
+    return ranked[0].dev;
+  }
   /* ------------------ массовые операции ------------------ */
   /* список строк: "ID" или "ID;Модель;Тип" */
   function bulkLoad(listText, defaults) {
@@ -1126,6 +1158,8 @@
     bulkLoad: bulkLoad,
     bulkSeize: bulkSeize,
     seizeLocker: seizeLocker,
+    lastUsedAt: lastUsedAt,
+    pickDeviceFor: pickDeviceFor,
     isAdmin: isAdminUser,
     updateSettings: updateSettings,
     rotate: rotate,
