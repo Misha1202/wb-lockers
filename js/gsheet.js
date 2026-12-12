@@ -1,0 +1,196 @@
+/* ============================================================
+   WB LOCKERS — интеграция с Google Таблицами.
+   Статический сайт не имеет сервера, поэтому запись идёт через
+   Google Apps Script Web App (см. google-sheets/apps-script.js):
+   каждая операция уходит в таблицу, справочник «где что и у кого»
+   синхронизируется целиком. Очередь сохраняется в localStorage и
+   досылается, когда связь восстановится.
+   ============================================================ */
+(function (global) {
+  'use strict';
+
+  const QUEUE_KEY = 'wb_lockers_gs_queue';
+  const TYPE_LABEL = {
+    issue: 'Выдача',
+    return: 'Сдача',
+    rotate: 'Ротация',
+    add: 'Добавление',
+    edit: 'Изменение',
+    remove: 'Удаление',
+    move: 'Перемещение',
+    bind: 'Закрепление',
+    repair: 'Ремонт',
+    admin: 'Администрирование'
+  };
+
+  function cfg() {
+    const s = WB.state.settings;
+    if (!s.gsheet) {
+      s.gsheet = { url: '', enabled: false, logOps: true, syncInventory: true, lastSync: null, lastResult: '' };
+    }
+    return s.gsheet;
+  }
+
+  function loadQueue() {
+    try {
+      return JSON.parse(localStorage.getItem(QUEUE_KEY)) || [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveQueue() {
+    try {
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue.slice(-500)));
+    } catch (e) { /* noop */ }
+  }
+
+  let queue = loadQueue();
+  let flushTimer = null;
+  let flushing = false;
+
+  function endpoint() {
+    return (cfg().url || '').trim();
+  }
+
+  function enabled() {
+    const c = cfg();
+    return !!(c.enabled && c.url && c.url.indexOf('script.google.com') > -1);
+  }
+
+  async function post(payload) {
+    const url = endpoint();
+    if (!url) throw new Error('Не задан URL Google Apps Script');
+    /* text/plain — чтобы не вызывать CORS-preflight у Apps Script */
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      redirect: 'follow'
+    });
+    if (!res.ok) throw new Error('Ошибка сети: HTTP ' + res.status);
+    return await res.text();
+  }
+
+  /* строка журнала: [дата, операция, устройство, модель, шкаф, ячейка, сотрудник, ID сотрудника, оператор, комментарий] */
+  function rowFromEntry(entry) {
+    const dev = entry.device && entry.device !== '—' ? WB.deviceById(entry.device) : null;
+    const emp = entry.employee && entry.employee !== '—' ? WB.employeeById(entry.employee) : null;
+    return [
+      WB.fmtDateTime(entry.ts),
+      TYPE_LABEL[entry.type] || entry.type,
+      entry.device || '—',
+      dev ? dev.model : '—',
+      dev ? dev.locker : '—',
+      dev ? WB.cellText(dev.row, dev.col) : '—',
+      emp ? emp.name : '—',
+      entry.employee || '—',
+      global.__WB_OPERATOR || 'киоск',
+      entry.text
+    ];
+  }
+
+  /* строка справочника устройств */
+  function rowFromDevice(d) {
+    const emp = d.employeeId ? WB.employeeById(d.employeeId) : null;
+    return [
+      d.id,
+      d.model,
+      (WB.KINDS[d.kind] || WB.KINDS.other).label,
+      d.locker,
+      WB.cellText(d.row, d.col),
+      WB.STATUS[d.status].label,
+      emp ? emp.name : '—',
+      d.employeeId || '—',
+      d.issuedAt ? WB.fmtDate(d.issuedAt) : '—',
+      d.dueAt ? WB.fmtDate(d.dueAt) : '—',
+      d.note || ''
+    ];
+  }
+
+  function rowFromEmployee(e) {
+    const devs = WB.devicesOfEmployee(e.id);
+    return [
+      e.id,
+      e.name,
+      e.role || '—',
+      e.team || '—',
+      devs.length,
+      devs.filter((d) => d.status === 'issued').length
+    ];
+  }
+
+  async function flush() {
+    if (flushing) return;
+    const c = cfg();
+    if (!enabled() || !queue.length) return;
+    flushing = true;
+    const rows = queue.slice();
+    try {
+      await post({ action: 'log', rows: rows });
+      queue.splice(0, rows.length);
+      saveQueue();
+      c.lastSync = WB.nowIso();
+      c.lastResult = 'Журнал отправлен: ' + rows.length + ' строк';
+      WB.save();
+    } catch (err) {
+      c.lastResult = 'Ошибка отправки: ' + err.message;
+      WB.save();
+    } finally {
+      flushing = false;
+    }
+  }
+
+  function scheduleFlush() {
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(flush, 700);
+  }
+
+  /* приходит из store.addLog */
+  function logEntry(entry) {
+    const c = cfg();
+    if (!enabled() || !c.logOps) return;
+    queue.push(rowFromEntry(entry));
+    saveQueue();
+    scheduleFlush();
+  }
+
+  /* полная выгрузка справочника «где что и у кого» */
+  async function syncInventory() {
+    const c = cfg();
+    if (!enabled()) throw new Error('Интеграция не включена или не задан URL');
+    const payload = {
+      action: 'sync',
+      ts: WB.fmtDateTime(WB.nowIso()),
+      devices: [ ['ID', 'Модель', 'Тип', 'Шкаф', 'Ячейка', 'Статус', 'Сотрудник', 'ID сотрудника', 'Выдано', 'Ротация до', 'Примечание'] ]
+        .concat(WB.state.devices.map(rowFromDevice)),
+      employees: [ ['ID', 'ФИО', 'Должность', 'Команда', 'Устройств', 'На руках'] ]
+        .concat(WB.state.employees.map(rowFromEmployee))
+    };
+    const text = await post(payload);
+    c.lastSync = WB.nowIso();
+    c.lastResult = 'Справочник синхронизирован: устройств ' + WB.state.devices.length + ', сотрудников ' + WB.state.employees.length;
+    WB.save();
+    return text;
+  }
+
+  async function test() {
+    const c = cfg();
+    const text = await post({ action: 'ping', ts: WB.fmtDateTime(WB.nowIso()) });
+    c.lastSync = WB.nowIso();
+    c.lastResult = 'Связь с таблицей проверена успешно';
+    WB.save();
+    return text;
+  }
+
+  global.GS = {
+    cfg: cfg,
+    enabled: enabled,
+    pending: () => queue.length,
+    flush: flush,
+    logEntry: logEntry,
+    syncInventory: syncInventory,
+    test: test
+  };
+  global.WB_LOG_SINK = logEntry;
+})(window);

@@ -16,6 +16,7 @@
     { id: 'employees', label: 'Сотрудники', icon: 'users' },
     { id: 'import', label: 'Загрузка', icon: 'upload' },
     { id: 'rotation', label: 'Ротация', icon: 'rotate' },
+    { id: 'gsheet', label: 'Google Таблицы', icon: 'sheet' },
     { id: 'logs', label: 'Журнал', icon: 'history' },
     { id: 'settings', label: 'Настройки', icon: 'gear' }
   ];
@@ -54,6 +55,7 @@
     $('adminLogin').hidden = true;
     $('adminShell').hidden = false;
     $('adminBadgeId').textContent = 'ID: ' + adminId;
+    window.__WB_OPERATOR = 'админ ' + adminId;
     renderNav();
     renderTab();
   }
@@ -80,6 +82,7 @@
     else if (tab === 'employees') main.innerHTML = tabEmployees();
     else if (tab === 'import') main.innerHTML = tabImport();
     else if (tab === 'rotation') main.innerHTML = tabRotation();
+    else if (tab === 'gsheet') main.innerHTML = tabGSheet();
     else if (tab === 'logs') main.innerHTML = tabLogs();
     else if (tab === 'settings') main.innerHTML = tabSettings();
     bindTab();
@@ -523,6 +526,86 @@
     UI.toast('Загрузка завершена', 'Добавлено ' + added + ' устройств' + (errors.length ? ', ошибок ' + errors.length : ''), !!errors.length);
   }
 
+  /* ----- Google Таблицы ----- */
+  const APPS_SCRIPT_SNIPPET =
+    'function doPost(e) {\n' +
+    '  const ss = SpreadsheetApp.getActiveSpreadsheet();\n' +
+    '  const data = JSON.parse(e.postData.contents);\n' +
+    '\n' +
+    '  if (data.action === "log") {\n' +
+    '    const sh = ss.getSheetByName("Журнал") || ss.insertSheet("Журнал");\n' +
+    '    if (sh.getLastRow() === 0) {\n' +
+    '      sh.appendRow(["Дата","Операция","Устройство","Модель","Шкаф","Ячейка",\n' +
+    '        "Сотрудник","ID сотрудника","Оператор","Комментарий"]);\n' +
+    '      sh.setFrozenRows(1);\n' +
+    '    }\n' +
+    '    (data.rows || []).forEach(function (r) { sh.appendRow(r); });\n' +
+    '  } else if (data.action === "sync") {\n' +
+    '    const dev = ss.getSheetByName("Устройства") || ss.insertSheet("Устройства");\n' +
+    '    dev.clear();\n' +
+    '    (data.devices || []).forEach(function (r) { dev.appendRow(r); });\n' +
+    '    dev.setFrozenRows(1);\n' +
+    '    const emp = ss.getSheetByName("Сотрудники") || ss.insertSheet("Сотрудники");\n' +
+    '    emp.clear();\n' +
+    '    (data.employees || []).forEach(function (r) { emp.appendRow(r); });\n' +
+    '    emp.setFrozenRows(1);\n' +
+    '  }\n' +
+    '\n' +
+    '  return ContentService.createTextOutput(JSON.stringify({ ok: true }))\n' +
+    '    .setMimeType(ContentService.MimeType.JSON);\n' +
+    '}';
+
+  function tabGSheet() {
+    const c = GS.cfg();
+    const status = c.lastResult
+      ? 'Последняя операция: <b>' + esc(c.lastResult) + '</b>' + (c.lastSync ? ' · ' + WB.fmtDateTime(c.lastSync) : '')
+      : 'Отправка ещё не выполнялась';
+    return (
+      head('Google Таблицы', 'Журнал операций и справочник «где что и у кого» — в вашей Google Таблице') +
+      '<div class="split">' +
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('sheet', 18) + ' Подключение</h3>' +
+      '<form id="gsForm" class="form-grid">' +
+      '<div class="field" style="grid-column:1/-1"><label class="field-label" for="gsUrl">URL Google Apps Script Web App</label>' +
+      '<input class="input" id="gsUrl" value="' + esc(c.url) + '" placeholder="https://script.google.com/macros/s/AKfy.../exec"></div>' +
+      '<div class="field"><label class="field-label" for="gsEnabled">Интеграция</label>' +
+      '<select class="select" id="gsEnabled"><option value="0"' + (!c.enabled ? ' selected' : '') + '>Выключена</option>' +
+      '<option value="1"' + (c.enabled ? ' selected' : '') + '>Включена</option></select></div>' +
+      '<div class="field"><label class="field-label" for="gsLogOps">Писать операции в «Журнал»</label>' +
+      '<select class="select" id="gsLogOps"><option value="1"' + (c.logOps ? ' selected' : '') + '>Да</option>' +
+      '<option value="0"' + (!c.logOps ? ' selected' : '') + '>Нет</option></select></div>' +
+      '<div class="field"><label class="field-label" for="gsSyncInv">Синхронизировать справочник</label>' +
+      '<select class="select" id="gsSyncInv"><option value="1"' + (c.syncInventory ? ' selected' : '') + '>Да</option>' +
+      '<option value="0"' + (!c.syncInventory ? ' selected' : '') + '>Нет</option></select></div>' +
+      '<div class="field" style="justify-content:flex-end"><button class="btn btn--primary" type="submit">' + ICONS.get('save', 17) + ' Сохранить</button></div>' +
+      '</form>' +
+      '<div class="form-row" style="margin-top:14px">' +
+      '<button class="btn btn--ghost" data-act="gs-ping">' + ICONS.get('zap', 17) + ' Проверить связь</button>' +
+      '<button class="btn btn--primary" data-act="gs-sync">' + ICONS.get('refresh', 17) + ' Синхронизировать справочник</button>' +
+      '</div>' +
+      '<div class="hint-box" style="margin-top:14px">' + ICONS.get('info', 15) + ' В очереди на отправку: <b>' + GS.pending() + '</b><br>' + status + '</div>' +
+      '</div>' +
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('info', 18) + ' Настройка за 5 минут</h3>' +
+      '<ol class="admin-sub" style="margin:0; padding-left:20px; line-height:2">' +
+      '<li>Создайте Google Таблицу (можно назвать «WB Lockers»).</li>' +
+      '<li>В меню таблицы: <b>Расширения → Apps Script</b>.</li>' +
+      '<li>Удалите шаблонный код и вставьте код ниже (кнопка «Копировать»).</li>' +
+      '<li><b>Deploy → New deployment → Web app</b>: Execute as — <b>Me</b>, Who has access — <b>Anyone</b>.</li>' +
+      '<li>Скопируйте URL вида <code>https://script.google.com/macros/s/…/exec</code> в поле слева.</li>' +
+      '<li>Включите интеграцию, нажмите «Проверить связь» и «Синхронизировать справочник».</li>' +
+      '</ol>' +
+      '<div class="form-row" style="margin:12px 0">' +
+      '<button class="btn btn--primary" data-act="gs-copy">' + ICONS.get('save', 17) + ' Копировать код</button>' +
+      '<a class="btn btn--ghost" href="google-sheets/apps-script.js" download>' + ICONS.get('download', 17) + ' Скачать файл</a>' +
+      '</div>' +
+      '<details style="margin-top:6px"><summary style="cursor:pointer; color:var(--muted)">Показать код Apps Script</summary>' +
+      '<pre class="hint-box" style="margin-top:10px; overflow:auto; max-height:340px; font-size:11px; line-height:1.6">' + esc(APPS_SCRIPT_SNIPPET) + '</pre>' +
+      '</details>' +
+      '</div></div>'
+    );
+  }
+
   /* ------------------ делегирование действий ------------------ */
   function bindTab() {
     const main = $('adminMain');
@@ -584,6 +667,42 @@
             UI.toast('Удалено', 'Админский ID ' + id + ' удалён');
             renderTab();
           }
+        } else if (act === 'gs-ping') {
+          if (!GS.cfg().url) {
+            UI.toast('URL не задан', 'Вставьте URL Google Apps Script Web App', true);
+            return;
+          }
+          GS.test()
+            .then(() => {
+              UI.toast('Связь работает', 'Таблица отвечает, данные уходят');
+              renderTab();
+            })
+            .catch((err) => {
+              UI.toast('Ошибка связи', err.message, true);
+              renderTab();
+            });
+        } else if (act === 'gs-sync') {
+          if (!GS.cfg().url) {
+            UI.toast('URL не задан', 'Вставьте URL Google Apps Script Web App', true);
+            return;
+          }
+          UI.toast('Синхронизация...', 'Отправляем устройство и сотрудников в таблицу');
+          GS.syncInventory()
+            .then(() => {
+              UI.toast('Справочник синхронизирован', 'Листы «Устройства» и «Сотрудники» обновлены');
+              renderTab();
+            })
+            .catch((err) => {
+              UI.toast('Ошибка синхронизации', err.message, true);
+              renderTab();
+            });
+        } else if (act === 'gs-copy') {
+          const done = () => UI.toast('Код скопирован', 'Вставьте его в Apps Script вашей таблицы');
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(APPS_SCRIPT_SNIPPET).then(done, done);
+          } else {
+            done();
+          }
         }
       });
     });
@@ -641,6 +760,21 @@
       });
     }
 
+    const gsForm = $('gsForm');
+    if (gsForm) {
+      gsForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const c = GS.cfg();
+        c.url = $('gsUrl').value.trim();
+        c.enabled = $('gsEnabled').value === '1';
+        c.logOps = $('gsLogOps').value === '1';
+        c.syncInventory = $('gsSyncInv').value === '1';
+        WB.save();
+        UI.toast('Настройки сохранены', c.enabled ? 'Интеграция с Google Таблицами включена' : 'Интеграция выключена');
+        renderTab();
+      });
+    }
+
     /* файлы */
     const bulkFile = $('bulkFile');
     if (bulkFile) {
@@ -693,6 +827,7 @@
 
     $('btnLogout').addEventListener('click', () => {
       adminId = null;
+      window.__WB_OPERATOR = 'киоск';
       sessionStorage.removeItem('wb_lockers_admin');
       $('adminShell').hidden = true;
       $('adminLogin').hidden = false;

@@ -48,7 +48,8 @@
     logout: (s) => S('<path d="M14.5 4.5h3A2.5 2.5 0 0 1 20 7v10a2.5 2.5 0 0 1-2.5 2.5h-3"/><path d="M10 8.5 6 12l4 3.5"/><path d="M6 12h9.5"/>', s),
     filter: (s) => S('<path d="M4 5.5h16l-6.2 7.2v5.8l-3.6 1.8v-7.6z"/>', s),
     save: (s) => S('<path d="M5 3.5h11L20.5 8v12.5h-16z"/><path d="M8 3.5v5h7"/><rect x="8" y="13" width="8" height="5"/>', s),
-    lock: (s) => S('<rect x="5" y="10.5" width="14" height="10.5" rx="2.4"/><path d="M8.2 10.5V7.8a3.8 3.8 0 0 1 7.6 0v2.7"/><circle cx="12" cy="15.6" r="1.2"/>', s)
+    lock: (s) => S('<rect x="5" y="10.5" width="14" height="10.5" rx="2.4"/><path d="M8.2 10.5V7.8a3.8 3.8 0 0 1 7.6 0v2.7"/><circle cx="12" cy="15.6" r="1.2"/>', s),
+    sheet: (s) => S('<rect x="4.2" y="3.4" width="15.6" height="17.2" rx="2"/><path d="M4.2 9h15.6M4.2 14.5h15.6M9.6 9v11.6M15 9v11.6"/>', s)
   };
 
   const KIND_ICON = {

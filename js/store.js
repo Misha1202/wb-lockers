@@ -187,7 +187,15 @@
         campus: 'Склад оборудования · СЦ',
         adminIds: ['ADMIN-001', '909090'],
         rotationDays: rotationDays,
-        autoResetSec: 10
+        autoResetSec: 10,
+        gsheet: {
+          url: '',
+          enabled: false,
+          logOps: true,
+          syncInventory: true,
+          lastSync: null,
+          lastResult: ''
+        }
       },
       employees: DEMO_EMPLOYEES.map(function (e) {
         return { id: e.id, name: e.name, role: e.role, team: e.team, createdAt: now };
@@ -282,6 +290,9 @@
 
   function migrate(st) {
     if (!st.settings) st.settings = seed().settings;
+    if (!st.settings.gsheet) {
+      st.settings.gsheet = { url: '', enabled: false, logOps: true, syncInventory: true, lastSync: null, lastResult: '' };
+    }
     if (!Array.isArray(st.employees)) st.employees = [];
     if (!Array.isArray(st.devices)) st.devices = [];
     if (!Array.isArray(st.logs)) st.logs = [];
@@ -351,15 +362,20 @@
 
   /* ------------------ журнал ------------------ */
   function addLog(type, text, device, employee) {
-    state.logs.unshift({
+    const entry = {
       id: 'log_' + Date.now() + '_' + Math.floor(Math.random() * 1e6),
       ts: nowIso(),
       type: type,
       device: device || '—',
       employee: employee || '—',
       text: text
-    });
+    };
+    state.logs.unshift(entry);
     if (state.logs.length > 300) state.logs.length = 300;
+    /* внешнее логирование (Google Таблицы) — если подключено */
+    try {
+      if (typeof global.WB_LOG_SINK === 'function') global.WB_LOG_SINK(entry);
+    } catch (e) { /* внешний журнал не должен ломать работу */ }
   }
 
   /* ------------------ операции ------------------ */
