@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#05070d">
+  <meta name="description" content="WB Lockers — учёт и выдача оборудования из шкафов хранения. Сканируйте ID сотрудника, система подсветит ячейку.">
+  <title>WB Lockers · Склад оборудования</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.min.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%2305070d'/><path d='M12 4 19 8v8l-7 4-7-4V8z' fill='none' stroke='%232ee6ff' stroke-width='1.6'/></svg>">
+</head>
+<body class="is-locked">
+
+  <!-- фоновые эффекты -->
+  <div class="fx" aria-hidden="true">
+    <div class="fx-orb fx-orb--cyan"></div>
+    <div class="fx-orb fx-orb--magenta"></div>
+    <div class="fx-orb fx-orb--violet"></div>
+    <div class="fx-grid"></div>
+    <div class="fx-scanline"></div>
+  </div>
+
+  <!-- шапка -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" id="brandMark"></div>
+      <div>
+        <div class="brand-title">WB&nbsp;LOCKERS</div>
+        <div class="brand-sub" id="brandSub">Склад оборудования</div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="stat-chip live-chip"><span class="live-dot"></span> Одно окно: выдача и сдача</div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="shift-chip" id="shiftChip"></div>
+      <button class="btn btn--ghost btn--sm" id="btnHeld" type="button"></button>
+      <button class="btn btn--ghost btn--sm" id="btnSound" type="button"></button>
+      <div class="stat-chip" id="cloudChip" hidden></div>
+      <div class="stat-chip" id="statChip"></div>
+      <div class="clock" id="clock">--:--:--</div>
+      <button class="btn btn--ghost" id="btnAdmin" type="button">Админ</button>
+    </div>
+  </header>
+
+  <!-- основной экран: сверху поле ввода, снизу два шкафа рядом -->
+  <main class="layout">
+    <section class="panel panel--glow control-panel" aria-live="polite">
+      <div class="control-head">
+        <div id="stepsRail"></div>
+        <h1 class="control-title" id="controlTitle">Отсканируйте бейдж сотрудника или ТСД</h1>
+      </div>
+      <form class="control-form" id="formScan" autocomplete="off">
+        <div class="input-wrap" id="wrapScan">
+          <span id="scanIcon"></span>
+          <input class="scan-input" id="inputScan" placeholder="Бейдж сотрудника или ID ТСД" spellcheck="false">
+        </div>
+        <button class="btn btn--primary" id="btnScanSubmit" type="submit">Продолжить</button>
+      </form>
+      <div class="control-info" id="controlInfo"></div>
+      <div class="control-msg" id="controlMsg"></div>
+    </section>
+
+    <section class="lockers-row" id="lockersWrap"></section>
+  </main>
+
+  <!-- модальные окна -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div>
+          <h3 class="modal-title" id="modalTitle">Выбор</h3>
+          <p class="modal-sub" id="modalSub"></p>
+        </div>
+        <button class="btn btn--ghost btn--sm modal-close" id="modalClose" type="button">Закрыть</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- окно результата -->
+  <div class="success-overlay" id="successOverlay" hidden>
+    <div class="success-card">
+      <div class="success-burst" id="successBurst"></div>
+      <div class="success-icon" id="successIcon"></div>
+      <h2 class="success-title" id="successTitle">Готово</h2>
+      <p class="success-sub" id="successSub"></p>
+      <button class="btn btn--primary btn--block" id="successBtn" type="button">Продолжить</button>
+      <div class="countdown" id="successCountdown"></div>
+    </div>
+  </div>
+
+  <!-- админ-панель (доступ по роли вошедшего в смену бейджа) -->
+  <section class="admin" id="adminSection" hidden>
+    <div class="admin-shell" id="adminShell">
+      <aside class="admin-side">
+        <div class="admin-badge">
+          <span id="adminBadgeIcon"></span>
+          <div>
+            <b>ADMIN PANEL</b>
+            <span id="adminBadgeId">—</span>
+          </div>
+        </div>
+        <nav class="admin-nav" id="adminNav"></nav>
+        <div class="spacer"></div>
+        <button class="nav-btn" id="btnAdminHome" type="button"></button>
+        <button class="nav-btn" id="btnLogout" type="button"></button>
+      </aside>
+      <div class="admin-main" id="adminMain"></div>
+    </div>
+  </section>
+
+  <!-- вход оператора (смена) -->
+  <div class="modal shift-gate" id="shiftGate" hidden>
+    <div class="modal-card login-card" style="width:min(520px,100%)">
+      <div class="login-icon" id="shiftIcon"></div>
+      <h2 class="login-title">Вход в <span class="grad">смену</span></h2>
+      <p class="login-sub">Отсканируйте бейдж оператора — система будет записывать,<br>кто выдал ТСД и кто принял</p>
+      <form class="scan-form" id="shiftForm" style="width:100%; flex-direction:column">
+        <div class="input-wrap" id="shiftWrap">
+          <span id="shiftInputIcon"></span>
+          <input class="scan-input" id="shiftInput" placeholder="ID бейджа оператора" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="form-row" style="justify-content:center; margin-top:12px">
+          <button class="btn btn--primary" type="submit">Войти в смену</button>
+        </div>
+      </form>
+      <div class="hint-box" id="shiftHint" style="margin-top:18px">
+        Отсканируйте бейдж на входе в систему. Если бейдж не проходит — обратитесь к администратору.
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="app.min.js"></script>
+</body>
+</html>
