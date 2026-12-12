@@ -1863,7 +1863,8 @@
           .catch(() => {});
       };
       setTimeout(pullOnce, 800);
-      setInterval(pullOnce, 30000);
+      /* раз в 3 минуты: дёшево по квотам Apps Script и хватает для смен ПК */
+      setInterval(pullOnce, 180000);
     }
 
     /* единая идентичность окна: панель следует за сменой */

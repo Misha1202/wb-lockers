@@ -155,8 +155,27 @@
 
   function save() {
     state.savedAt = nowIso();
+    pruneHistory();
     persist(state);
     emit();
+  }
+
+  /* база не должна бесконечно разрастаться в браузере:
+     операции старше года остаются в Google Таблице (журналы),
+     в локальной копии держим только актуальное окно */
+  function pruneHistory() {
+    const yearMs = 365 * dayMs;
+    const cutoff = Date.now() - yearMs;
+    if (Array.isArray(state.sessions)) {
+      const keep = state.sessions.filter(function (s) {
+        return !s.in || new Date(s.in).getTime() > cutoff;
+      });
+      if (keep.length > 4000) keep.length = 4000;
+      state.sessions = keep;
+    }
+    if (Array.isArray(state.logs) && state.logs.length > 800) {
+      state.logs.length = 800;
+    }
   }
 
   /* ------------------ каталог, роли и реестр доступов ------------------ */
