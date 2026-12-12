@@ -384,18 +384,25 @@
     if (LOCKERS.indexOf(locker) === -1) errors.push('Шкаф должен быть 1 или 2');
 
     const existing = deviceById(id);
-    if (!existing && deviceById(id)) errors.push('Устройство ' + id + ' уже существует');
     if (!errors.length && !requireCellFree(row, col, locker, id)) {
       errors.push('Ячейка ' + locker + ' / ' + cellText(row, col) + ' уже занята (' + deviceAt(locker, row, col).id + ')');
     }
 
     const empId = norm(data.employeeId) || null;
     if (empId && !employeeById(empId)) errors.push('Сотрудник ' + empId + ' не найден');
+    /* правило одного ТСД: нельзя привязать второе устройство «на руках» */
+    if (empId && data.status === 'issued') {
+      const held = heldDeviceOf(empId);
+      if (held && held.id !== normUp(id)) {
+        errors.push('У сотрудника уже есть ТСД на руках: ' + held.id + ' — сначала примите его');
+      }
+    }
 
     if (errors.length) return { ok: false, errors: errors };
 
     const nowT = nowIso();
     let dev = existing;
+    const prevStatus = dev ? dev.status : null;
     if (!dev) {
       dev = {
         id: id,
@@ -417,6 +424,30 @@
     if (data.status && STATUS[data.status]) dev.status = data.status;
     if (data.note !== undefined) dev.note = norm(data.note);
     dev.updatedAt = nowT;
+
+    /* статусы должны совпадать с операциями «получено / сдано» */
+    const ses = openSession(dev.id);
+    if (prevStatus === 'issued' && dev.status !== 'issued' && ses) {
+      ses.in = nowT;
+      ses.inBy = actor();
+    }
+    if (dev.status === 'issued' && prevStatus !== 'issued' && !ses) {
+      state.sessions.unshift({
+        id: 'ses_' + Date.now() + '_' + Math.floor(Math.random() * 1e6),
+        deviceId: dev.id,
+        employeeId: dev.employeeId || '—',
+        out: nowT,
+        outBy: actor(),
+        in: null,
+        inBy: null
+      });
+      dev.issuedAt = nowT;
+      dev.dueAt = addDays(nowT, state.settings.rotationDays || 30);
+    }
+    if (dev.status !== 'issued') {
+      dev.issuedAt = null;
+      dev.dueAt = null;
+    }
 
     addLog(
       existing ? 'edit' : 'add',
@@ -518,6 +549,7 @@
   function returnDevice(id) {
     const dev = deviceById(id);
     if (!dev) return { ok: false, errors: ['Устройство не найдено'] };
+    if (dev.status !== 'issued') return { ok: false, errors: ['Устройство не числится на руках — сдавать нечего'] };
     const nowT = nowIso();
     dev.status = 'in_stock';
     dev.issuedAt = null;
@@ -588,7 +620,6 @@
     if (!id) errors.push('Не указан ID сотрудника');
     if (!name) errors.push('Не указано имя сотрудника');
     const existing = employeeById(id);
-    if (!existing && id && employeeById(id)) errors.push('Сотрудник с ID ' + id + ' уже существует');
     if (id && userById(id)) errors.push('ID ' + id + ' уже занят пользователем Хаба');
     if (errors.length) return { ok: false, errors: errors };
 
@@ -608,6 +639,17 @@
   function removeEmployee(id) {
     const emp = employeeById(id);
     if (!emp) return { ok: false, errors: ['Сотрудник не найден'] };
+    /* нельзя удалять сотрудника, пока у него есть ТСД на руках */
+    const held = devicesOfEmployee(id).filter(function (d) {
+      return d.status === 'issued';
+    });
+    if (held.length) {
+      return {
+        ok: false,
+        errors: ['Нельзя удалить: на руках ' + held.map(function (d) { return d.id; }).join(', ') +
+          ' — сначала примите устройства']
+      };
+    }
     devicesOfEmployee(id).forEach(function (d) {
       d.employeeId = null;
       d.updatedAt = nowIso();
@@ -671,7 +713,6 @@
     if (!id) errors.push('Не указан ID бейджа');
     if (!name) errors.push('Не указано имя пользователя');
     const existing = userById(id);
-    if (!existing && id && userById(id)) errors.push('Пользователь с ID ' + id + ' уже есть');
     if (id && employeeById(id)) errors.push('ID ' + id + ' уже занят сотрудником склада');
     if (errors.length) return { ok: false, errors: errors };
 
@@ -901,12 +942,14 @@
 
   /* ------------------ ротация ------------------ */
   function rotate() {
-    /* Ротация = перепривязка устройств между сотрудниками внутри одной
-       модели: устройства «кругом» переходят к следующему сотруднику.
-       Физические ячейки за устройствами сохраняются. */
+    /* Ротация = перепривязка свободных устройств между сотрудниками внутри
+       одной модели: устройства «кругом» переходят к следующему сотруднику.
+       Физические ячейки сохраняются, а устройства «на руках» не трогаем —
+       это гарантированно сохраняет правило «один ТСД у сотрудника». */
     const groups = {};
     state.devices.forEach(function (d) {
       if (!d.employeeId) return;
+      if (d.status === 'issued' || d.status === 'seized') return;
       const key = d.model + '|' + d.kind;
       (groups[key] = groups[key] || []).push(d);
     });

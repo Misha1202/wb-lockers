@@ -39,6 +39,8 @@
 
     <div class="topbar-right">
       <div class="shift-chip" id="shiftChip"></div>
+      <button class="btn btn--ghost btn--sm" id="btnHeld" type="button"></button>
+      <button class="btn btn--ghost btn--sm" id="btnSound" type="button"></button>
       <div class="stat-chip" id="statChip"></div>
       <div class="clock" id="clock">--:--:--</div>
       <button class="btn btn--ghost" id="btnAdmin" type="button">Админ</button>
@@ -92,32 +94,9 @@
     </div>
   </div>
 
-  <!-- админ-панель -->
+  <!-- админ-панель (доступ по роли вошедшего в смену бейджа) -->
   <section class="admin" id="adminSection" hidden>
-    <div class="admin-login" id="adminLogin">
-      <div class="login-card">
-        <div class="login-icon" id="loginIcon"></div>
-        <h2 class="login-title">Вход <span class="grad">администратора</span></h2>
-        <p class="login-sub">Введите админский ID со сканера или вручную</p>
-        <form id="adminLoginForm" class="scan-form" style="width:100%; flex-direction:column;">
-          <div class="input-wrap" id="adminIdWrap">
-            <span id="adminIdIcon"></span>
-            <input class="scan-input" id="adminIdInput" placeholder="ADMIN-001" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="form-row" style="justify-content:center; margin-top:6px;">
-            <button class="btn btn--primary" type="submit">Войти</button>
-            <button class="btn btn--ghost" type="button" id="adminBackBtn">На главный экран</button>
-          </div>
-        </form>
-        <div class="hint-box" style=" margin-top:18px;">
-          Вход по бейджу администратора: <b>919576</b> … <b>279757</b> (админы Хаба) или
-          <b>87786</b>, <b>266765</b>, <b>187236</b>, <b>297361</b>, <b>3765894</b>, <b>382778</b>
-          (администраторы приложения — назначают и снимают админов Хаба).
-        </div>
-      </div>
-    </div>
-
-    <div class="admin-shell" id="adminShell" hidden>
+    <div class="admin-shell" id="adminShell">
       <aside class="admin-side">
         <div class="admin-badge">
           <span id="adminBadgeIcon"></span>

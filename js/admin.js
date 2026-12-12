@@ -15,6 +15,7 @@
     { id: 'stats', label: 'Статистика', icon: 'chart' },
     { id: 'devices', label: 'Устройства', icon: 'box' },
     { id: 'cells', label: 'Ячейки', icon: 'grid' },
+    { id: 'audit', label: 'Сверка', icon: 'filter' },
     { id: 'shift', label: 'Смена', icon: 'user' },
     { id: 'employees', label: 'Сотрудники', icon: 'users' },
     { id: 'import', label: 'Загрузка', icon: 'upload' },
@@ -29,43 +30,42 @@
   let tab = 'overview';
   const filters = { deviceSearch: '', deviceLocker: '', deviceStatus: '', deviceModel: '', logType: '', sesSearch: '', statsSearch: '' };
 
-  /* ------------------ вход / выход ------------------ */
+  /* ------------------ единый вход: роль берётся из текущей смены ------------------ */
   function openAdmin() {
+    const cur = window.WBShift ? window.WBShift.current() : null;
+    if (!cur) {
+      UI.toast('Сначала войдите в смену', 'Отсканируйте свой бейдж — права определятся автоматически', true);
+      if ($('shiftInput') && !$('shiftGate').hidden) $('shiftInput').focus();
+      return;
+    }
+    const u = WB.userById(cur.id);
+    if (!u || !WB.isAdminUser(u.id)) {
+      UI.toast('Нет прав администратора', cur.name + ' — роль «' + WB.roleLabel(u ? u.role : 'user') +
+        '». Панель доступна админам Хаба и администраторам приложения', true);
+      return;
+    }
+    adminUser = u;
     $('adminSection').hidden = false;
     document.body.style.overflow = 'hidden';
-    $('loginIcon').innerHTML = ICONS.get('lock', 30);
-    $('adminIdIcon').innerHTML = ICONS.get('key', 20);
     $('adminBadgeIcon').innerHTML = ICONS.get('shield', 22);
     $('btnAdminHome').innerHTML = ICONS.get('grid', 19) + ' Главный экран';
-    $('btnLogout').innerHTML = ICONS.get('logout', 19) + ' Выйти';
-
-    const saved = sessionStorage.getItem('wb_lockers_admin');
-    const cur = window.WBShift ? window.WBShift.current() : null;
-    if (saved && WB.isAdminUser(saved) && (!cur || cur.id === saved)) {
-      adminUser = WB.userById(saved);
-      /* единая идентичность окна: если смена закрыта — открываем её на этого же бейджа */
-      if (!cur && window.WBShift) window.WBShift.login(adminUser);
-      showShell();
-    } else {
-      if (saved && cur && cur.id !== saved) sessionStorage.removeItem('wb_lockers_admin');
-      $('adminLogin').hidden = false;
-      $('adminShell').hidden = true;
-      setTimeout(() => $('adminIdInput').focus(), 80);
-    }
+    $('btnLogout').innerHTML = ICONS.get('logout', 19) + ' Завершить смену';
+    if (tab === 'access' && !canManage()) tab = 'overview';
+    showShell();
+    UI.toast('Панель открыта', adminUser.name + ' · ' + WB.roleLabel(adminUser.role));
   }
 
   function closeAdmin() {
     $('adminSection').hidden = true;
-    $('adminShell').hidden = true;
-    $('adminLogin').hidden = false;
     document.body.style.overflow = '';
   }
 
   function showShell() {
-    $('adminLogin').hidden = true;
+    if (!adminUser) return;
+    if (tab === 'access' && !canManage()) tab = 'overview';
+    $('adminSection').hidden = false;
     $('adminShell').hidden = false;
-    $('adminBadgeId').textContent = adminUser.name + ' · ' + WB.roleLabel(adminUser.role);
-    window.__WB_OPERATOR = adminUser.name + ' (' + adminUser.id + ')';
+    $('adminBadgeId').textContent = adminUser.name + ' · ' + WB.roleLabel(adminUser.role) + ' · бейдж ' + adminUser.id;
     renderNav();
     renderTab();
   }
@@ -106,6 +106,7 @@
     else if (tab === 'access') main.innerHTML = tabAccess();
     else if (tab === 'devices') main.innerHTML = tabDevices();
     else if (tab === 'cells') main.innerHTML = tabCells();
+    else if (tab === 'audit') main.innerHTML = tabAudit();
     else if (tab === 'shift') main.innerHTML = tabShift();
     else if (tab === 'employees') main.innerHTML = tabEmployees();
     else if (tab === 'import') main.innerHTML = tabImport();
@@ -121,6 +122,44 @@
       '<div class="admin-head"><div><h1 class="admin-title">' + title + '</h1>' +
       '<p class="admin-sub">' + sub + '</p></div><div class="grow"></div>' +
       (actionsHtml || '') + '</div>'
+    );
+  }
+
+  /* карточка «Требуют внимания»: просроченные возвраты, ротации, ремонт */
+  function alertsBlock() {
+    const items = [];
+    WB.state.sessions.filter((s) => !s.in).forEach((s) => {
+      const d = WB.deviceById(s.deviceId);
+      if (d && d.dueAt && WB.daysLeft(d.dueAt) < 0) {
+        const emp = WB.employeeById(s.employeeId);
+        items.push({
+          tone: 'issue',
+          text: 'Просрочен возврат: ' + d.id + ' (' + d.model + ') у ' + (emp ? emp.name : s.employeeId) +
+            ' — выдан ' + WB.fmtDate(s.out) + ', просрочка ' + Math.abs(WB.daysLeft(d.dueAt)) + ' дн.'
+        });
+      }
+    });
+    WB.state.devices.forEach((d) => {
+      if (d.status === 'repair') {
+        const age = Math.round((Date.now() - new Date(d.updatedAt || Date.now())) / 86400000);
+        if (age > 7) {
+          items.push({ tone: 'remove', text: 'В ремонте уже ' + age + ' дн.: ' + d.id + ' (' + d.model + ') — решите, возвращать в шкаф или списывать' });
+        }
+      }
+      if (d.status === 'in_stock' && d.dueAt && WB.daysLeft(d.dueAt) < 0) {
+        items.push({ tone: 'rotate', text: 'Ротация просрочена: ' + d.id + ' (' + d.model + ') — ячейка ' + WB.cellText(d.row, d.col) });
+      }
+    });
+    const body = items.length
+      ? items.slice(0, 6).map((it) =>
+          '<div class="log-item"><span class="log-dot log-dot--' + it.tone + '"></span><div>' + esc(it.text) + '</div></div>'
+        ).join('')
+      : '<div class="empty">Всё в порядке: просроченных возвратов и замечаний нет</div>';
+    return (
+      '<div class="card" style="margin-bottom:18px">' +
+      '<h3 class="card-title">' + ICONS.get('warn', 18) + ' Требуют внимания' +
+      (items.length ? ' <span class="badge badge--warn">' + items.length + '</span>' : '') + '</h3>' +
+      '<div class="log-list">' + body + '</div></div>'
     );
   }
 
@@ -143,6 +182,7 @@
       statCard('В ремонте', s.repair, 'недоступны', 'bad') +
       statCard('Сотрудников', s.employees, 'закреплено устройств: ' + s.bound, 'violet') +
       '</div>' +
+      alertsBlock() +
       '<div class="split">' +
       '<div class="card"><h3 class="card-title">' + ICONS.get('chart', 18) + ' Модели оборудования</h3><div class="bar-list">' +
       (models.length
@@ -175,7 +215,9 @@
     return (
       '<div class="log-item"><span class="log-dot log-dot--' + esc(l.type) + '"></span>' +
       '<div><div>' + esc(l.text) + '</div>' +
-      '<div class="log-time">' + WB.fmtDateTime(l.ts) + (l.device && l.device !== '—' ? ' · ' + esc(l.device) : '') + '</div></div></div>'
+      '<div class="log-time">' + WB.fmtDateTime(l.ts) +
+      (l.operator && l.operator !== '—' ? ' · ' + esc(l.operator) : '') +
+      (l.device && l.device !== '—' ? ' · ' + esc(l.device) : '') + '</div></div></div>'
     );
   }
 
@@ -423,6 +465,11 @@
       '<div class="log-item" style="align-items:center">' + ICONS.get('download', 17) +
       '<div style="flex:1"><b>Резервная копия базы</b><div class="log-time">устройства, сотрудники, операции, доступы</div></div>' +
       '<button class="btn btn--ghost btn--sm" data-act="export">Скачать JSON</button></div>' +
+      '<div class="log-item" style="align-items:center; flex-wrap:wrap">' + ICONS.get('sheet', 17) +
+      '<div style="flex:1; min-width:140px"><b>Выгрузка CSV для Excel</b><div class="log-time">разделитель «;», кодировка UTF-8</div></div>' +
+      '<button class="btn btn--ghost btn--sm" data-act="export-csv" data-id="devices">Устройства</button>' +
+      '<button class="btn btn--ghost btn--sm" data-act="export-csv" data-id="sessions">Операции</button>' +
+      '<button class="btn btn--ghost btn--sm" data-act="export-csv" data-id="employees">Сотрудники</button></div>' +
       '<div class="log-item" style="align-items:center">' + ICONS.get('sheet', 17) +
       '<div style="flex:1"><b>Google Таблицы</b><div class="log-time">' +
       (SHEETS_CONNECTED_HINT) + '</div></div>' +
@@ -768,6 +815,171 @@
       '</div>'
     );
   }
+
+  /* ----- Сверка (инвентаризация) ----- */
+  const audit = { active: false, startedAt: null, rows: [] };
+
+  const AUDIT_MARKS = {
+    ok: { label: 'На месте', tone: 'ok' },
+    mismatch: { label: 'Расхождение', tone: 'warn' },
+    extra: { label: 'Лишнее', tone: 'bad' }
+  };
+
+  function auditResults() {
+    const scanned = {};
+    audit.rows.forEach((r) => {
+      scanned[String(r.id).toUpperCase()] = true;
+    });
+    const missing = WB.state.devices.filter(
+      (d) => (d.status === 'in_stock' || d.status === 'repair') && !scanned[String(d.id).toUpperCase()]
+    );
+    return {
+      ok: audit.rows.filter((r) => r.mark === 'ok').length,
+      mismatch: audit.rows.filter((r) => r.mark === 'mismatch').length,
+      extra: audit.rows.filter((r) => r.mark === 'extra').length,
+      missing: missing
+    };
+  }
+
+  function auditScan(value) {
+    const key = String(value || '').trim();
+    if (!key) return;
+    const dev = WB.deviceById(key);
+    const mark = !dev ? 'extra' : dev.status === 'issued' || dev.status === 'seized' ? 'mismatch' : 'ok';
+    audit.rows.unshift({
+      id: key,
+      model: dev ? dev.model : 'нет в базе',
+      expected: dev ? 'Шкаф ' + dev.locker + ' · ' + WB.cellText(dev.row, dev.col) : '—',
+      actualStatus: dev ? WB.STATUS[dev.status].label : '—',
+      mark: mark,
+      ts: WB.fmtDateTime(WB.nowIso())
+    });
+    renderTab();
+    const input = $('auditScan');
+    if (input) input.focus();
+  }
+
+  function auditReportHtml() {
+    const r = auditResults();
+    return (
+      '<div class="stat-cards" style="grid-template-columns:repeat(4,1fr); margin:12px 0">' +
+      statCard('Сверено', audit.rows.length, 'просканировано ТСД', 'info') +
+      statCard('На месте', r.ok, 'всё сходится', 'ok') +
+      statCard('Расхождений / лишних', r.mismatch + ' / ' + r.extra, 'статус не сходится / нет в базе', 'warn') +
+      statCard('Недостача', r.missing.length, 'в базе есть, не просканировано', r.missing.length ? 'bad' : 'info') +
+      '</div>' +
+      (r.missing.length
+        ? '<div class="hint-box hint-box--warn"><b>Не найдены при сверке:</b><br>' +
+          r.missing.slice(0, 10).map((d) => esc(d.id) + ' · ' + esc(d.model) + ' · ' + WB.cellText(d.row, d.col)).join('<br>') +
+          (r.missing.length > 10 ? '<br>… и ещё ' + (r.missing.length - 10) : '') + '</div>'
+        : '')
+    );
+  }
+
+  function tabAudit() {
+    if (!audit.active) {
+      return (
+        head('Сверка', 'Инвентаризация оборудования в шкафах') +
+        '<div class="card">' +
+        '<h3 class="card-title">' + ICONS.get('filter', 18) + ' Как проводить сверку</h3>' +
+        '<div class="hint-box">1. Нажмите <b>«Начать сверку»</b>.<br>2. Обойдите шкафы и сканируйте каждый ТСД в поле ввода.' +
+        '<br>3. Нажмите <b>«Завершить сверку»</b> — получите отчёт: что на месте, что с расхождениями, лишние ТСД и недостачу.<br>' +
+        'Расхождение — ТСД найден в шкафу, но по базе числится «на руках» или «изъят».</div>' +
+        (audit.rows.length ? auditReportHtml() +
+          '<div class="form-row" style="margin-top:12px">' +
+          '<button class="btn btn--ghost" data-act="export-csv" data-id="devices">' + ICONS.get('download', 17) + ' Выгрузить базу в CSV</button>' +
+          '</div>' +
+          '<div class="table-wrap" style="margin-top:14px"><table class="table" style="min-width:560px"><thead><tr>' +
+          '<th>ТСД</th><th>Модель</th><th>Ячейка (по базе)</th><th>Статус базы</th><th>Результат</th><th>Время</th></tr></thead><tbody>' +
+          audit.rows.slice(0, 60).map((row) =>
+            '<tr><td class="mono">' + esc(row.id) + '</td><td>' + esc(row.model) + '</td>' +
+            '<td class="mono">' + esc(row.expected) + '</td><td>' + esc(row.actualStatus) + '</td>' +
+            '<td><span class="badge badge--' + AUDIT_MARKS[row.mark].tone + '">' + AUDIT_MARKS[row.mark].label + '</span></td>' +
+            '<td class="mono">' + esc(row.ts) + '</td></tr>'
+          ).join('') +
+          '</tbody></table></div>'
+          : '') +
+        '<div class="form-row" style="margin-top:16px">' +
+        '<button class="btn btn--primary" data-act="audit-start">' + ICONS.get('zap', 17) + ' Начать сверку</button>' +
+        (audit.rows.length ? '<button class="btn btn--danger" data-act="audit-clear">Очистить прошлый отчёт</button>' : '') +
+        '</div></div>'
+      );
+    }
+
+    return (
+      head('Сверка идёт', 'Начата ' + WB.fmtDateTime(audit.startedAt),
+        '<button class="btn btn--primary" data-act="audit-finish">' + ICONS.get('check', 17) + ' Завершить сверку</button>' +
+        '<button class="btn btn--ghost" data-act="audit-cancel">Отмена</button>') +
+      '<div class="card">' +
+      '<form class="scan-form" id="auditForm" style="width:100%" autocomplete="off">' +
+      '<div class="input-wrap" id="wrapAudit">' + ICONS.get('scan', 20) +
+      '<input class="scan-input" id="auditScan" placeholder="Сканируйте ID ТСД" spellcheck="false"></div>' +
+      '<button class="btn btn--primary" type="submit">Зафиксировать</button>' +
+      '</form>' +
+      auditReportHtml() +
+      (audit.rows.length
+        ? '<div class="table-wrap"><table class="table" style="min-width:560px"><thead><tr>' +
+          '<th>ТСД</th><th>Модель</th><th>Ячейка (по базе)</th><th>Статус базы</th><th>Результат</th><th>Время</th></tr></thead><tbody>' +
+          audit.rows.slice(0, 60).map((row) =>
+            '<tr><td class="mono">' + esc(row.id) + '</td><td>' + esc(row.model) + '</td>' +
+            '<td class="mono">' + esc(row.expected) + '</td><td>' + esc(row.actualStatus) + '</td>' +
+            '<td><span class="badge badge--' + AUDIT_MARKS[row.mark].tone + '">' + AUDIT_MARKS[row.mark].label + '</span></td>' +
+            '<td class="mono">' + esc(row.ts) + '</td></tr>'
+          ).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty">Ещё ничего не просканировано</div>') +
+      '</div>'
+    );
+  }
+
+  /* ----- CSV-выгрузки ----- */
+  function csvContent(kind) {
+    const delim = ';';
+    const rows = [];
+    if (kind === 'devices') {
+      rows.push(['ID', 'Модель', 'Тип', 'Шкаф', 'Ячейка', 'Статус', 'Сотрудник', 'ID сотрудника', 'Выдано', 'Ротация до', 'Примечание']);
+      WB.state.devices.forEach((d) => {
+        const emp = d.employeeId ? WB.employeeById(d.employeeId) : null;
+        rows.push([d.id, d.model, (WB.KINDS[d.kind] || WB.KINDS.other).label, d.locker, WB.cellText(d.row, d.col),
+          WB.STATUS[d.status].label, emp ? emp.name : '—', d.employeeId || '—',
+          d.issuedAt ? WB.fmtDateTime(d.issuedAt) : '—', d.dueAt ? WB.fmtDate(d.dueAt) : '—', d.note || '']);
+      });
+    } else if (kind === 'sessions') {
+      rows.push(['Устройство', 'Модель', 'Сотрудник', 'ID сотрудника', 'Получено', 'Выдал', 'Сдано', 'Принял', 'На руках', 'Статус']);
+      WB.state.sessions.slice().sort((a, b) => new Date(b.out) - new Date(a.out)).forEach((s) => {
+        const dev = WB.deviceById(s.deviceId);
+        const emp = WB.employeeById(s.employeeId);
+        const ms = new Date(s.in || Date.now()).getTime() - new Date(s.out).getTime();
+        const h = Math.round(ms / 3600000);
+        rows.push([s.deviceId, dev ? dev.model : '—', emp ? emp.name : '—', s.employeeId,
+          WB.fmtDateTime(s.out), s.outBy || '—', s.in ? WB.fmtDateTime(s.in) : '—', s.inBy || '—',
+          h < 48 ? h + ' ч' : Math.round(h / 24) + ' дн', s.in ? 'Сдано' : 'На руках']);
+      });
+    } else {
+      rows.push(['ID', 'ФИО', 'Должность', 'Команда', 'Операций', 'Сейчас на руках', 'Всего часов']);
+      WB.employeeStats().forEach((r) => {
+        rows.push([r.employee.id, r.employee.name, r.employee.role || '—', r.employee.team || '—',
+          r.count, r.held ? r.held.id : '—', r.totalHours]);
+      });
+    }
+    const text = '\ufeff' + rows
+      .map((r) => r.map((c) => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(delim))
+      .join('\r\n');
+    return { name: 'wb-lockers-' + kind + '.csv', text: text, rows: Math.max(0, rows.length - 1) };
+  }
+
+  function downloadCsv(kind) {
+    const c = csvContent(kind);
+    const blob = new Blob([c.text], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = c.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    UI.toast('CSV выгружен', c.name + ' · строк: ' + c.rows);
+  }
+
+  window.__WB_csvContent = csvContent;
 
   /* ----- Ячейки: загрузка и изъятие ТСД ----- */
   const cellOps = {
@@ -1247,6 +1459,34 @@
           }
         } else if (act === 'dev-history') {
           deviceHistoryModal(id);
+        } else if (act === 'audit-start') {
+          audit.rows = [];
+          audit.active = true;
+          audit.startedAt = WB.nowIso();
+          renderTab();
+          UI.toast('Сверка начата', 'Обходите шкафы и сканируйте ТСД по порядку');
+          const ai = $('auditScan');
+          if (ai) ai.focus();
+        } else if (act === 'audit-finish') {
+          audit.active = false;
+          const r = auditResults();
+          WB.addLog('admin', 'Сверка завершена: сверено ' + audit.rows.length + ', на месте ' + r.ok +
+            ', расхождений ' + r.mismatch + ', лишних ' + r.extra + ', недостача ' + r.missing.length, '—', '—');
+          renderTab();
+          UI.toast('Сверка завершена', 'Сверено ' + audit.rows.length + ' · недостача ' + r.missing.length + ' · лишних ' + r.extra);
+        } else if (act === 'audit-cancel') {
+          if (confirm('Отменить сверку? Текущие результаты будут потеряны.')) {
+            audit.active = false;
+            audit.rows = [];
+            audit.startedAt = null;
+            renderTab();
+          }
+        } else if (act === 'audit-clear') {
+          audit.rows = [];
+          audit.startedAt = null;
+          renderTab();
+        } else if (act === 'export-csv') {
+          downloadCsv(id || 'devices');
         } else if (act === 'go-gsheet') {
           tab = 'gsheet';
           renderNav();
@@ -1262,6 +1502,7 @@
             kind: $('loadKind') ? $('loadKind').value : 'other',
             note: $('loadNote') ? $('loadNote').value : ''
           });
+          renderTab();
           renderBulkReport('Загрузка списком', 'загружено ' + res.added.length +
             (res.skipped.length ? ', пропущено ' + res.skipped.length : '') +
             (res.errors.length ? ', ошибок ' + res.errors.length : ''), res.log.concat(res.skipped, res.errors));
@@ -1274,6 +1515,7 @@
           }
           if (confirm('Изъять устройства из списка? Ячейки освободятся.')) {
             const res = WB.bulkSeize(text);
+            renderTab();
             renderBulkReport('Изъятие списком', 'изъято ' + res.done.length + (res.errors.length ? ', ошибок ' + res.errors.length : ''), res.errors);
             UI.toast('Массовое изъятие', 'Изъято ' + res.done.length + (res.errors.length ? ', ошибок ' + res.errors.length : ''), !!res.errors.length);
           }
@@ -1461,6 +1703,18 @@
       });
     }
 
+    /* вкладка «Сверка»: поле сканирования */
+    const auditForm = $('auditForm');
+    if (auditForm) {
+      auditForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const input = $('auditScan');
+        const value = input ? input.value : '';
+        auditScan(value);
+        if (input) input.value = '';
+      });
+    }
+
     /* формы настроек и ротации */
     const settingsForm = $('settingsForm');
     if (settingsForm) {
@@ -1556,70 +1810,31 @@
   document.addEventListener('DOMContentLoaded', () => {
     $('btnAdmin').addEventListener('click', openAdmin);
     $('btnAdminHome').addEventListener('click', closeAdmin);
-    $('adminBackBtn').addEventListener('click', closeAdmin);
 
-    /* единая идентичность окна: смена управляет админ-панелью */
+    /* единая идентичность окна: панель следует за сменой */
     window.addEventListener('wb:shift', (ev) => {
-      if (!adminUser) return;
       const op = ev.detail && ev.detail.operator;
-      const panelOpen = $('adminSection') && !$('adminSection').hidden;
-      if (!panelOpen) return;
-      if (!op) {
+      if (adminUser && op && op.id === adminUser.id) return; /* тот же пользователь */
+      const wasOpen = $('adminSection') && !$('adminSection').hidden;
+      adminUser = null;
+      if (wasOpen) {
         closeAdmin();
-        UI.toast('Смена завершена', 'Админ-панель закрыта — чтобы продолжить, войдите по бейджу');
-      } else if (op.id !== adminUser.id) {
-        closeAdmin();
-        UI.toast('Бейдж смены изменился', 'Панель закрыта — войдите заново под нужным бейджем');
+        UI.toast(
+          op ? 'Бейдж в окне сменился' : 'Смена завершена',
+          op ? 'Работает ' + op.name + ' — откройте панель его бейджем' : 'Админ-панель закрыта вместе со сменой'
+        );
       }
     });
 
+    /* «Завершить смену» в панели — это общий выход из окна */
     $('btnLogout').addEventListener('click', () => {
-      adminUser = null;
-      window.__WB_OPERATOR = window.WBShift && window.WBShift.current() ? window.WB_OPERATOR : '—';
-      sessionStorage.removeItem('wb_lockers_admin');
-      $('adminShell').hidden = true;
-      $('adminLogin').hidden = false;
-      setTimeout(() => $('adminIdInput').focus(), 60);
-    });
-
-    $('adminLoginForm').addEventListener('submit', (ev) => {
-      ev.preventDefault();
-      const val = $('adminIdInput').value.trim();
-      if (!val) return;
-      const u = WB.userById(val);
       const cur = window.WBShift ? window.WBShift.current() : null;
-
-      /* одно окно — один бейдж: панель открывается бейджем участника текущей смены */
-      if (u && WB.isAdminUser(u.id) && cur && cur.id !== u.id) {
-        $('adminIdInput').value = '';
-        const wrap = $('adminIdWrap');
-        wrap.classList.remove('shake');
-        void wrap.offsetWidth;
-        wrap.classList.add('shake');
-        UI.toast('Другой бейдж в этом окне', 'Сейчас работает смена: ' + cur.name + ' (бейдж ' + cur.id +
-          '). Сначала завершите смену кнопкой «Смена» в шапке, чтобы войти под другим бейджем', true);
+      if (!cur) {
+        closeAdmin();
         return;
       }
-
-      if (u && WB.isAdminUser(u.id)) {
-        adminUser = u;
-        sessionStorage.setItem('wb_lockers_admin', u.id);
-        $('adminIdInput').value = '';
-        if (!cur && window.WBShift) window.WBShift.login(u);
-        UI.toast('Доступ разрешён', u.name + ' · ' + WB.roleLabel(u.role));
-        showShell();
-        if (tab === 'access' && !canManage()) tab = 'overview';
-      } else if (u) {
-        $('adminIdInput').value = '';
-        UI.toast('Нет прав администратора', u.name + ' — ' + WB.roleLabel(u.role) + '. Нужна роль админа Хаба или администратора приложения', true);
-      } else {
-        $('adminIdInput').value = '';
-        const wrap = $('adminIdWrap');
-        wrap.classList.remove('shake');
-        void wrap.offsetWidth;
-        wrap.classList.add('shake');
-        UI.toast('Доступ запрещён', 'Бейдж ' + val + ' нет в реестре пользователей', true);
-      }
+      if (!confirm('Завершить смену и выйти?')) return;
+      window.WBShift.logout();
     });
   });
 })();

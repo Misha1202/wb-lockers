@@ -60,6 +60,84 @@
   let resetTimer = null;
   let countdownTimer = null;
 
+  /* ------------------ звуковые сигналы (удобно не смотря на экран) ------------------ */
+  const SOUND_KEY = 'wb_lockers_sound';
+  let soundOn = true;
+  try {
+    soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
+  } catch (e) { /* noop */ }
+
+  function setSound(on) {
+    soundOn = on;
+    try {
+      localStorage.setItem(SOUND_KEY, on ? 'on' : 'off');
+    } catch (e) { /* noop */ }
+    renderSoundBtn();
+  }
+
+  function renderSoundBtn() {
+    const b = $('btnSound');
+    if (!b) return;
+    b.innerHTML = ICONS.get('zap', 15) + ' Звук: ' + (soundOn ? 'вкл' : 'выкл');
+    b.classList.toggle('btn--primary', soundOn);
+    b.classList.toggle('btn--ghost', !soundOn);
+  }
+
+  function beep(kind) {
+    if (!soundOn) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = beep._ctx || (beep._ctx = new Ctx());
+      const t0 = ctx.currentTime;
+      const seq = kind === 'error' ? [220, 165] : [660, 990];
+      seq.forEach((f, i) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.value = f;
+        g.gain.value = 0.0001;
+        o.connect(g);
+        g.connect(ctx.destination);
+        const t = t0 + i * 0.11;
+        g.gain.exponentialRampToValueAtTime(0.06, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+        o.start(t);
+        o.stop(t + 0.14);
+      });
+    } catch (e) { /* звук необязателен */ }
+  }
+
+  /* ------------------ «на руках»: быстрый список ------------------ */
+  function showHeldModal() {
+    const open = WB.state.sessions
+      .filter((s) => !s.in)
+      .slice()
+      .sort((a, b) => new Date(b.out) - new Date(a.out));
+    const body = open.length
+      ? '<div class="table-wrap"><table class="table" style="min-width:560px"><thead><tr>' +
+        '<th>Устройство</th><th>Модель</th><th>У кого</th><th>Получено</th><th>Выдал</th><th>Статус</th></tr></thead><tbody>' +
+        open.map((s) => {
+          const dev = WB.deviceById(s.deviceId);
+          const emp = WB.employeeById(s.employeeId);
+          const rot = dev ? WB.daysLeft(dev.dueAt) : null;
+          const over = rot !== null && rot < 0;
+          return (
+            '<tr><td class="mono">' + esc(s.deviceId) + '</td>' +
+            '<td>' + (dev ? ICONS.forKind(dev.kind, 15) + ' ' + esc(dev.model) : '—') + '</td>' +
+            '<td>' + (emp ? esc(emp.name) : esc(s.employeeId)) + '</td>' +
+            '<td class="mono">' + WB.fmtDateTime(s.out) + '</td>' +
+            '<td>' + esc(s.outBy || '—') + '</td>' +
+            '<td>' + (over
+              ? '<span class="badge badge--warn">ротация просрочена на ' + Math.abs(rot) + ' дн.</span>'
+              : '<span class="badge badge--ok">в норме</span>') + '</td></tr>'
+          );
+        }).join('') +
+        '</tbody></table></div>'
+      : '<div class="empty">Сейчас все устройства в шкафах — на руках пусто</div>';
+    UI.openModal('Сейчас на руках', 'Операций без возврата: ' + open.length, body);
+  }
+
   /* ------------------ смена оператора (вход по бейджу) ------------------ */
   const SHIFT_KEY = 'wb_lockers_shift';
   const shift = { operator: null, startedAt: null };
@@ -115,6 +193,18 @@
     } catch (e) { /* noop */ }
   }
 
+  /* счётчик операций текущей смены: сколько выдал и принял */
+  function shiftOpsCount() {
+    const res = { out: 0, in: 0 };
+    if (!shift.operator) return res;
+    const since = new Date(shift.startedAt).getTime();
+    WB.state.sessions.forEach((s) => {
+      if (s.outBy && s.outBy.indexOf(shift.operator.id) > -1 && new Date(s.out).getTime() >= since) res.out += 1;
+      if (s.in && s.inBy && s.inBy.indexOf(shift.operator.id) > -1 && new Date(s.in).getTime() >= since) res.in += 1;
+    });
+    return res;
+  }
+
   function renderShiftUI() {
     const gate = $('shiftGate');
     const chip = $('shiftChip');
@@ -124,11 +214,14 @@
       const parts = shift.operator.name.split(/\s+/);
       const initials = parts.slice(0, 2).map((w) => w[0]).join('').toUpperCase();
       const shortName = parts[0] + (parts[1] ? ' ' + parts[1][0] + '.' : '');
+      const ops = shiftOpsCount();
       chip.innerHTML =
         '<span class="avatar">' + esc(initials) + '</span>' +
-        '<span><b>' + esc(shortName) + '</b><small>смена с ' + esc(String(WB.fmtDateTime(shift.startedAt)).split(' ').pop()) + '</small></span>' +
+        '<span><b>' + esc(shortName) + '</b><small>смена с ' + esc(String(WB.fmtDateTime(shift.startedAt)).split(' ').pop()) +
+        ' · выдал ' + ops.out + ' · принял ' + ops.in + '</small></span>' +
         '<button class="btn btn--ghost btn--sm" id="btnShiftOut" type="button">Смена</button>';
       $('btnShiftOut').addEventListener('click', () => {
+        if (!confirm('Завершить смену и выйти?')) return;
         shiftLogout();
         UI.toast('Смена закрыта', 'Вы вышли из системы');
       });
@@ -228,8 +321,9 @@
       const pill = $('lockerPill' + locker);
       pill.hidden = !isTargetLocker;
       if (isTargetLocker) {
-        pill.innerHTML = ICONS.get(flow.step === 'return' ? 'back' : flow.step === 'info' ? 'info' : 'arrow', 12) +
-          '&nbsp; ' + (flow.step === 'return' ? 'ВЕРНИТЕ СЮДА' : flow.step === 'info' ? 'ЗДЕСЬ ХРАНИТСЯ' : 'ВОЗЬМИТЕ ЗДЕСЬ');
+        const backMode = flow.step === 'return' || flow.step === 'blocked';
+        pill.innerHTML = ICONS.get(backMode ? 'back' : flow.step === 'info' ? 'info' : 'arrow', 12) +
+          '&nbsp; ' + (backMode ? 'ВЕРНИТЕ СЮДА' : flow.step === 'info' ? 'ЗДЕСЬ ХРАНИТСЯ' : 'ВОЗЬМИТЕ ЗДЕСЬ');
       }
 
       let free = 0;
@@ -258,6 +352,21 @@
     $('statChip').innerHTML =
       ICONS.get('box', 15) + ' в шкафу <b>' + stats.in_stock + '</b> · на руках <b>' + stats.issued + '</b>' +
       ' · свободно <b>' + stats.freeCells + '</b>';
+
+    /* кнопка «На руках»: количество и просроченные */
+    const heldBtn = $('btnHeld');
+    if (heldBtn) {
+      const open = WB.state.sessions.filter((x) => !x.in);
+      const over = open.filter((x) => {
+        const d = WB.deviceById(x.deviceId);
+        return d && d.dueAt && WB.daysLeft(d.dueAt) < 0;
+      }).length;
+      heldBtn.hidden = false;
+      heldBtn.innerHTML = ICONS.get('user', 15) + ' На руках: <b>' + open.length + '</b>' +
+        (over ? ' · просрочено <b>' + over + '</b>' : '');
+      heldBtn.classList.toggle('btn--danger', over > 0);
+      heldBtn.classList.toggle('btn--ghost', over === 0);
+    }
   }
 
   /* ------------------ блок управления: шаги ------------------ */
@@ -440,6 +549,7 @@
     flow.error = text;
     render();
     shake($('wrapScan'));
+    beep('error');
     UI.toast('Внимание', text, true);
   }
 
@@ -655,6 +765,11 @@
       return;
     }
     input.value = '';
+    const asUser = WB.userById(value);
+    if (asUser) {
+      fail('Это бейдж пользователя Хаба (' + asUser.name + ') — рабочие операции сканируются как бейдж сотрудника склада или ID ТСД');
+      return;
+    }
     fail('Ничего не найдено: нет ни сотрудника, ни устройства с ID «' + value + '»');
   }
 
@@ -694,6 +809,7 @@
       .join('');
 
     overlay.hidden = false;
+    beep(opts.error ? 'error' : 'ok');
 
     clearInterval(countdownTimer);
     clearTimeout(resetTimer);
@@ -776,6 +892,14 @@
 
     $('formScan').addEventListener('submit', onFormSubmit);
 
+    /* полезные кнопки: звук и «на руках» */
+    renderSoundBtn();
+    $('btnSound').addEventListener('click', () => {
+      setSound(!soundOn);
+      if (soundOn) beep('ok');
+    });
+    $('btnHeld').addEventListener('click', showHeldModal);
+
     $('shiftForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const input = $('shiftInput');
@@ -803,6 +927,7 @@
 
     WB.subscribe(() => {
       updateCells();
+      if (shift.operator) renderShiftUI();
       if (flow.device) {
         const fresh = WB.deviceById(flow.device.id);
         if (fresh) flow.device = fresh;
