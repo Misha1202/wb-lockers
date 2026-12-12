@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#05070d">
+  <meta name="description" content="WB Lockers — учёт и выдача оборудования из шкафов хранения. Сканируйте ID сотрудника, система подсветит ячейку.">
+  <title>WB Lockers · Склад оборудования</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%2305070d'/><path d='M12 4 19 8v8l-7 4-7-4V8z' fill='none' stroke='%232ee6ff' stroke-width='1.6'/></svg>">
+</head>
+<body>
+
+  <!-- фоновые эффекты -->
+  <div class="fx" aria-hidden="true">
+    <div class="fx-orb fx-orb--cyan"></div>
+    <div class="fx-orb fx-orb--magenta"></div>
+    <div class="fx-orb fx-orb--violet"></div>
+    <div class="fx-grid"></div>
+    <div class="fx-scanline"></div>
+  </div>
+
+  <!-- шапка -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" id="brandMark"></div>
+      <div>
+        <div class="brand-title">WB&nbsp;LOCKERS</div>
+        <div class="brand-sub" id="brandSub">Склад оборудования</div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="seg" id="modeSeg" data-mode="issue">
+        <button class="seg-btn is-active" data-mode="issue" type="button" id="segIssue">Выдача</button>
+        <button class="seg-btn" data-mode="return" type="button" id="segReturn">Возврат</button>
+        <div class="seg-pill" aria-hidden="true"></div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="stat-chip" id="statChip"></div>
+      <div class="clock" id="clock">--:--:--</div>
+      <button class="btn btn--ghost" id="btnAdmin" type="button">Админ</button>
+    </div>
+  </header>
+
+  <!-- основной экран -->
+  <main class="layout">
+    <section class="panel panel--glow stage-panel" id="stagePanel" aria-live="polite"></section>
+
+    <section class="lockers-panel">
+      <div class="panel lockers-head">
+        <div>
+          <h2 class="lockers-title">КАРТА ХРАНЕНИЯ</h2>
+          <p class="lockers-sub">2 шкафа · 6 ячеек × 2 позиции = 12 по горизонтали · ряды A–G</p>
+        </div>
+        <div class="grow"></div>
+        <div class="locker-pill" id="capacityPill">168 слотов</div>
+        <div class="locker-pill" id="freePill">свободно —</div>
+      </div>
+
+      <div id="lockersWrap"></div>
+
+      <div class="panel legend">
+        <span class="legend-item"><span class="legend-dot legend-dot--free"></span> пустая ячейка</span>
+        <span class="legend-item"><span class="legend-dot legend-dot--occupied"></span> устройство в шкафу</span>
+        <span class="legend-item"><span class="legend-dot legend-dot--issued"></span> на руках</span>
+        <span class="legend-item"><span class="legend-dot legend-dot--repair"></span> в ремонте</span>
+        <span class="legend-item"><span class="legend-dot legend-dot--mine"></span> закреплено за сотрудником</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span id="footInfo">WB Lockers · система выдачи оборудования</span>
+    <span>Данные хранятся локально в браузере (localStorage)</span>
+  </footer>
+
+  <!-- модальные окна -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div>
+          <h3 class="modal-title" id="modalTitle">Выбор</h3>
+          <p class="modal-sub" id="modalSub"></p>
+        </div>
+        <button class="btn btn--ghost btn--sm modal-close" id="modalClose" type="button">Закрыть</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- окно результата -->
+  <div class="success-overlay" id="successOverlay" hidden>
+    <div class="success-card">
+      <div class="success-burst" id="successBurst"></div>
+      <div class="success-icon" id="successIcon"></div>
+      <h2 class="success-title" id="successTitle">Готово</h2>
+      <p class="success-sub" id="successSub"></p>
+      <button class="btn btn--primary btn--block" id="successBtn" type="button">Продолжить</button>
+      <div class="countdown" id="successCountdown"></div>
+    </div>
+  </div>
+
+  <!-- админ-панель -->
+  <section class="admin" id="adminSection" hidden>
+    <div class="admin-login" id="adminLogin">
+      <div class="login-card">
+        <div class="login-icon" id="loginIcon"></div>
+        <h2 class="login-title">Вход <span class="grad">администратора</span></h2>
+        <p class="login-sub">Введите админский ID со сканера или вручную</p>
+        <form id="adminLoginForm" class="scan-form" style="width:100%; flex-direction:column;">
+          <div class="input-wrap" id="adminIdWrap">
+            <span id="adminIdIcon"></span>
+            <input class="scan-input" id="adminIdInput" placeholder="ADMIN-001" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="form-row" style="justify-content:center; margin-top:6px;">
+            <button class="btn btn--primary" type="submit">Войти</button>
+            <button class="btn btn--ghost" type="button" id="adminBackBtn">На главный экран</button>
+          </div>
+        </form>
+        <div class="hint-box" style=" margin-top:18px;">
+          Демо-доступы: <b>ADMIN-001</b> или <b>909090</b>. Их можно изменить в разделе «Настройки».
+        </div>
+      </div>
+    </div>
+
+    <div class="admin-shell" id="adminShell" hidden>
+      <aside class="admin-side">
+        <div class="admin-badge">
+          <span id="adminBadgeIcon"></span>
+          <div>
+            <b>ADMIN PANEL</b>
+            <span id="adminBadgeId">—</span>
+          </div>
+        </div>
+        <nav class="admin-nav" id="adminNav"></nav>
+        <div class="spacer"></div>
+        <button class="nav-btn" id="btnAdminHome" type="button"></button>
+        <button class="nav-btn" id="btnLogout" type="button"></button>
+      </aside>
+      <div class="admin-main" id="adminMain"></div>
+    </div>
+  </section>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="js/icons.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/kiosk.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>
