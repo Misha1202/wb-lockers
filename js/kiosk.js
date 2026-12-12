@@ -237,12 +237,6 @@
     }, 80);
   }
 
-  /* последняя смена: кто работал до вас */
-  function lastShiftInfo() {
-    const l = WB.state.logs.find((x) => x.type === 'shift');
-    return l ? l.text + ' (' + WB.fmtDateTime(l.ts) + ')' : 'смен пока не было';
-  }
-
   /* окно работает под одним бейджем: сообщаем админ-панели об изменениях смены */
   function notifyShift() {
     try {
@@ -306,12 +300,6 @@
     } else {
       gate.hidden = false;
       chip.hidden = true;
-      const hint = $('shiftHint');
-      if (hint) {
-        hint.innerHTML = ICONS.get('info', 15) +
-          ' Рабочее место общее: база ТСД, сотрудников и операций <b>одна на все смены</b> — просто сканируйте свой бейдж.<br>' +
-          '<b>Прошлая смена:</b> ' + esc(lastShiftInfo());
-      }
     }
   }
 
