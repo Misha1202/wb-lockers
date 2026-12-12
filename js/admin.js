@@ -1230,7 +1230,7 @@
     const attributed = WB.state.sessions.filter((x) => x.outBy && x.outBy !== '—').length;
 
     return (
-      head('Смена', 'Вход по бейджу: кто выдал ТСД и кто принял — фиксируется в каждой операции',
+      head('Смена', 'Рабочее место общее: база ТСД и операций одна для всех смен · вход по бейджу фиксирует, кто выдал и кто принял',
         canManage()
           ? '<button class="btn btn--primary" data-act="add-operator">' + ICONS.get('plus', 17) + ' Добавить пользователя</button>'
           : '') +

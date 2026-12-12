@@ -186,6 +186,22 @@
     notifyShift();
   }
 
+  /* быстрая передача смены: данные общие, просто сканируем следующий бейдж */
+  function shiftChange() {
+    shiftLogout();
+    UI.toast('Смена сдана', 'Отсканируйте бейдж следующего сотрудника');
+    setTimeout(() => {
+      const input = $('shiftInput');
+      if (input && !$('shiftGate').hidden) input.focus();
+    }, 80);
+  }
+
+  /* последняя смена: кто работал до вас */
+  function lastShiftInfo() {
+    const l = WB.state.logs.find((x) => x.type === 'shift');
+    return l ? l.text + ' (' + WB.fmtDateTime(l.ts) + ')' : 'смен пока не было';
+  }
+
   /* окно работает под одним бейджем: сообщаем админ-панели об изменениях смены */
   function notifyShift() {
     try {
@@ -221,13 +237,38 @@
         ' · выдал ' + ops.out + ' · принял ' + ops.in + '</small></span>' +
         '<button class="btn btn--ghost btn--sm" id="btnShiftOut" type="button">Смена</button>';
       $('btnShiftOut').addEventListener('click', () => {
-        if (!confirm('Завершить смену и выйти?')) return;
-        shiftLogout();
-        UI.toast('Смена закрыта', 'Вы вышли из системы');
+        UI.openModal(
+          'Текущая смена',
+          'Рабочее место общее: база ТСД и операций одна для всех смен',
+          '<div class="hint-box" style="margin-bottom:6px">' + ICONS.get('info', 15) +
+          ' База общая: ТСД, загруженные предыдущей сменой, видны вам; ваши операции увидит следующая. ' +
+          'Просто смените пользователя — данные останутся на месте.</div>' +
+          '<div class="modal-actions" style="justify-content:space-between; margin-top:14px">' +
+          '<button class="btn btn--primary" id="shiftChangeBtn">' + ICONS.get('users', 17) + ' Сменить пользователя</button>' +
+          '<button class="btn btn--ghost" id="shiftKeepBtn">Продолжить работу</button>' +
+          '<button class="btn btn--danger" id="shiftEndBtn">' + ICONS.get('logout', 17) + ' Завершить смену</button>' +
+          '</div>'
+        );
+        $('shiftChangeBtn').addEventListener('click', () => {
+          UI.closeModal();
+          shiftChange();
+        });
+        $('shiftKeepBtn').addEventListener('click', () => UI.closeModal());
+        $('shiftEndBtn').addEventListener('click', () => {
+          UI.closeModal();
+          shiftLogout();
+          UI.toast('Смена завершена', 'Хорошей смены!');
+        });
       });
     } else {
       gate.hidden = false;
       chip.hidden = true;
+      const hint = $('shiftHint');
+      if (hint) {
+        hint.innerHTML = ICONS.get('info', 15) +
+          ' Рабочее место общее: база ТСД, сотрудников и операций <b>одна на все смены</b> — просто сканируйте свой бейдж.<br>' +
+          '<b>Прошлая смена:</b> ' + esc(lastShiftInfo());
+      }
     }
   }
 
@@ -239,7 +280,8 @@
       return shift.startedAt;
     },
     login: shiftLogin,
-    logout: shiftLogout
+    logout: shiftLogout,
+    change: shiftChange
   };
 
   /* ------------------ шкафы: два блока рядом ------------------ */
