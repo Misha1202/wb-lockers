@@ -428,9 +428,9 @@
       '<div class="emp-role" style="font-size:11px">ID ' + esc(e.id) + (e.team ? ' · ' + esc(e.team) : '') + '</div></div>' +
       '<div class="chips" style="justify-content:flex-end">' +
       devices.slice(0, 4).map((d) =>
-        '<button class="chip chip-btn' + (flow.device && d.id === flow.device.id ? ' is-selected' : '') +
-        (d.status !== 'in_stock' ? ' chip--warn' : '') + '" type="button" data-dev="' + esc(d.id) + '">' +
-        ICONS.forKind(d.kind, 13) + ' <b>' + esc(d.id) + '</b> · ' + WB.cellText(d.row, d.col) + '</button>'
+        '<span class="chip' + (flow.device && d.id === flow.device.id ? ' is-selected' : '') +
+        (d.status !== 'in_stock' ? ' chip--warn' : '') + '" title="Конкретное устройство назначает система (ротация)">' +
+        ICONS.forKind(d.kind, 13) + ' ' + esc(d.model) + ' · ' + WB.cellText(d.row, d.col) + '</span>'
       ).join('') +
       '</div>' +
       '<button class="btn btn--ghost btn--sm" id="btnReset" type="button">Сброс</button>' +
@@ -491,18 +491,6 @@
   }
 
   function bindControl() {
-    $('controlInfo').querySelectorAll('.chip-btn[data-dev]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const dev = WB.deviceById(btn.dataset.dev);
-        if (!dev || !flow.employee) return;
-        if (dev.status !== 'in_stock') {
-          UI.toast('Устройство недоступно', dev.status === 'issued' ? 'Оно на руках — сначала сдача' : 'В ремонте / изъято', true);
-          return;
-        }
-        startTake(dev, flow.employee);
-      });
-    });
-
     const btnReset = $('btnReset');
     if (btnReset) btnReset.addEventListener('click', resetFlow);
 
@@ -685,7 +673,7 @@
       })
       .join('');
 
-    UI.openModal('Выберите модель устройства', 'За сотрудником ' + flow.employee.name + ' закреплено несколько моделей', '<div class="model-grid">' + cards + '</div>');
+    UI.openModal('Выберите модель устройства', 'Модель выбираете вы — конкретное устройство назначит система по ротации', '<div class="model-grid">' + cards + '</div>');
 
     $('modalBody').querySelectorAll('.model-card').forEach((btn) => {
       btn.addEventListener('click', () => {
