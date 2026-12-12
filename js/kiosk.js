@@ -111,8 +111,12 @@
     $('shiftIcon').innerHTML = ICONS.get('badge', 30);
     $('shiftInputIcon').innerHTML = ICONS.get('scan', 20);
     $('shiftHint').innerHTML =
-      'Бейджи операторов (' + WB.state.operators.length + '):<br>' +
-      WB.state.operators.map((o) => '<b>' + esc(o.id) + '</b> — ' + esc(o.name) + ' · ' + esc(o.role)).join('<br>');
+      'Бейджи пользователей Хаба (' + WB.state.users.length + '):<br>' +
+      WB.state.users
+        .slice(0, 6)
+        .map((u) => '<b>' + esc(u.id) + '</b> — ' + esc(u.name) + ' · ' + esc(WB.roleLabel(u.role)))
+        .join('<br>') +
+      (WB.state.users.length > 6 ? '<br>… и ещё ' + (WB.state.users.length - 6) : '');
   }
 
   function renderShiftUI() {
@@ -890,14 +894,14 @@
       const input = $('shiftInput');
       const val = input.value.trim();
       if (!val) return;
-      const op = WB.operatorById(val);
+      const op = WB.userById(val);
       if (!op) {
         input.value = '';
         const wrap = $('shiftWrap');
         wrap.classList.remove('shake');
         void wrap.offsetWidth;
         wrap.classList.add('shake');
-        UI.toast('Бейдж не найден', 'ID ' + val + ' не зарегистрирован как оператор', true);
+        UI.toast('Бейдж не найден', 'ID ' + val + ' нет в реестре пользователей Хаба', true);
         return;
       }
       input.value = '';

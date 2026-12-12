@@ -11,7 +11,8 @@
     String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const TABS = [
-    { id: 'overview', label: 'Обзор', icon: 'chart' },
+    { id: 'overview', label: 'Обзор', icon: 'layers' },
+    { id: 'stats', label: 'Статистика', icon: 'chart' },
     { id: 'devices', label: 'Устройства', icon: 'box' },
     { id: 'cells', label: 'Ячейки', icon: 'grid' },
     { id: 'shift', label: 'Смена', icon: 'user' },
@@ -20,12 +21,13 @@
     { id: 'rotation', label: 'Ротация', icon: 'rotate' },
     { id: 'gsheet', label: 'Google Таблицы', icon: 'sheet' },
     { id: 'logs', label: 'Журнал', icon: 'history' },
-    { id: 'settings', label: 'Настройки', icon: 'gear' }
+    { id: 'settings', label: 'Настройки', icon: 'gear' },
+    { id: 'access', label: 'Доступы', icon: 'key' }
   ];
 
-  let adminId = null;
+  let adminUser = null; /* текущий администратор (вошёл по бейджу) */
   let tab = 'overview';
-  const filters = { deviceSearch: '', deviceLocker: '', deviceStatus: '', deviceModel: '', logType: '', sesSearch: '' };
+  const filters = { deviceSearch: '', deviceLocker: '', deviceStatus: '', deviceModel: '', logType: '', sesSearch: '', statsSearch: '' };
 
   /* ------------------ вход / выход ------------------ */
   function openAdmin() {
@@ -38,8 +40,8 @@
     $('btnLogout').innerHTML = ICONS.get('logout', 19) + ' Выйти';
 
     const saved = sessionStorage.getItem('wb_lockers_admin');
-    if (saved && WB.isAdmin(saved)) {
-      adminId = saved;
+    if (saved && WB.isAdminUser(saved)) {
+      adminUser = WB.userById(saved);
       showShell();
     } else {
       $('adminLogin').hidden = false;
@@ -56,19 +58,26 @@
   function showShell() {
     $('adminLogin').hidden = true;
     $('adminShell').hidden = false;
-    $('adminBadgeId').textContent = 'ID: ' + adminId;
-    window.__WB_OPERATOR = 'админ ' + adminId;
+    $('adminBadgeId').textContent = adminUser.name + ' · ' + WB.roleLabel(adminUser.role);
+    window.__WB_OPERATOR = adminUser.name + ' (' + adminUser.id + ')';
     renderNav();
     renderTab();
+  }
+
+  /* права текущего администратора */
+  function canManage() {
+    return !!(adminUser && WB.canManageAccess(adminUser.id));
   }
 
   function renderNav() {
     const counts = {
       devices: WB.state.devices.length,
-      employees: WB.state.employees.length,
-      logs: WB.state.logs.length
+      employees: WB.state.users.length ? WB.state.employees.length : WB.state.employees.length,
+      logs: WB.state.sessions.length,
+      access: WB.state.users.length
     };
-    $('adminNav').innerHTML = TABS.map(
+    const visible = TABS.filter((t) => t.id !== 'access' || canManage());
+    $('adminNav').innerHTML = visible.map(
       (t) => '<button class="nav-btn' + (t.id === tab ? ' is-active' : '') + '" type="button" data-tab="' + t.id + '">' +
         ICONS.get(t.icon, 19) + ' ' + t.label +
         (counts[t.id] !== undefined ? '<span class="nav-count">' + counts[t.id] + '</span>' : '') +
@@ -87,6 +96,8 @@
   function renderTab() {
     const main = $('adminMain');
     if (tab === 'overview') main.innerHTML = tabOverview();
+    else if (tab === 'stats') main.innerHTML = tabStats();
+    else if (tab === 'access') main.innerHTML = tabAccess();
     else if (tab === 'devices') main.innerHTML = tabDevices();
     else if (tab === 'cells') main.innerHTML = tabCells();
     else if (tab === 'shift') main.innerHTML = tabShift();
@@ -117,7 +128,7 @@
 
     return (
       head('Обзор', 'Состояние оборудования в шкафах на ' + WB.fmtDateTime(WB.nowIso()) +
-        '<br><span style="opacity:.7">Вы вошли как администратор ' + esc(adminId) + '</span>',
+        '<br><span style="opacity:.7">Вы вошли как ' + esc(adminUser ? adminUser.name + ' · ' + WB.roleLabel(adminUser.role) : 'гость') + '</span>',
         '<button class="btn btn--primary" data-act="add-device">' + ICONS.get('plus', 17) + ' Добавить устройство</button>') +
       '<div class="stat-cards">' +
       statCard('Всего устройств', s.total, 'занято ячеек ' + (168 - s.freeCells) + ' из 168', 'info') +
@@ -383,6 +394,9 @@
   /* ----- Настройки ----- */
   function tabSettings() {
     const s = WB.settings();
+    const SHEETS_CONNECTED_HINT = s.gsheet && s.gsheet.enabled && s.gsheet.url
+      ? 'шлюз подключён · последняя отправка: ' + (s.gsheet.lastSync ? WB.fmtDateTime(s.gsheet.lastSync) : 'ещё не было')
+      : 'интеграция выключена';
     return (
       head('Настройки', 'Параметры системы и доступы') +
       '<div class="split">' +
@@ -398,17 +412,20 @@
       '<div class="field" style="justify-content:flex-end"><button class="btn btn--primary" type="submit">' + ICONS.get('save', 17) + ' Сохранить</button></div>' +
       '</form></div>' +
       '<div class="card">' +
-      '<h3 class="card-title">' + ICONS.get('key', 18) + ' Админские ID</h3>' +
-      '<div class="form-row" style="margin-bottom:12px">' +
-      '<input class="input" id="newAdminId" placeholder="Новый админский ID" style="flex:1">' +
-      '<button class="btn btn--primary" data-act="add-admin">' + ICONS.get('plus', 17) + ' Добавить</button>' +
+      '<h3 class="card-title">' + ICONS.get('shield', 18) + ' Полезные функции</h3>' +
+      '<div class="log-list">' +
+      '<div class="log-item" style="align-items:center">' + ICONS.get('download', 17) +
+      '<div style="flex:1"><b>Резервная копия базы</b><div class="log-time">устройства, сотрудники, операции, доступы</div></div>' +
+      '<button class="btn btn--ghost btn--sm" data-act="export">Скачать JSON</button></div>' +
+      '<div class="log-item" style="align-items:center">' + ICONS.get('sheet', 17) +
+      '<div style="flex:1"><b>Google Таблицы</b><div class="log-time">' +
+      (SHEETS_CONNECTED_HINT) + '</div></div>' +
+      '<button class="btn btn--ghost btn--sm" data-act="go-gsheet">Открыть</button></div>' +
       '</div>' +
-      s.adminIds.map((a) =>
-        '<div class="log-item" style="align-items:center">' + ICONS.get('shield', 17) +
-        '<b class="mono" style="flex:1">' + esc(a) + '</b>' +
-        '<button class="btn btn--danger btn--sm" data-act="del-admin" data-id="' + esc(a) + '">' + ICONS.get('trash', 15) + '</button></div>'
-      ).join('') +
-      '<div class="hint-box" style="margin-top:14px">Вход в админ-панель — только по этим ID. Изменение через главный экран невозможно.</div>' +
+      '<div class="hint-box hint-box--warn" style="margin-top:14px">' + ICONS.get('warn', 16) +
+      ' «Сбросить к чистому старту» удалит устройства, сотрудников и операции. Реестр доступов сохранится.' +
+      '<div style="margin-top:10px"><button class="btn btn--danger btn--sm" data-act="reset-demo"' +
+      (canManage() ? '' : ' disabled') + '>Сбросить к чистому старту</button></div></div>' +
       '</div></div>'
     );
   }
@@ -590,6 +607,162 @@
     UI.toast('Загрузка завершена', 'Добавлено ' + added + ' устройств' + (errors.length ? ', ошибок ' + errors.length : ''), !!errors.length);
   }
 
+  /* ----- Статистика: по шкафу, по устройству, по сотруднику ----- */
+  function deviceHistoryModal(id) {
+    const st = WB.deviceStats(id);
+    if (!st) return;
+    const d = st.device;
+    UI.openModal(
+      'Устройство ' + d.id,
+      d.model + ' · Шкаф ' + d.locker + ' · ячейка ' + WB.cellText(d.row, d.col),
+      '<div class="stat-cards" style="grid-template-columns:repeat(3,1fr)">' +
+      statCard('Операций', st.count, 'выдач за всё время', 'info') +
+      statCard('На руках', st.totalHours + ' ч', 'суммарно', 'warn') +
+      statCard('Средний срок', st.avgHours + ' ч', 'на одну выдачу', 'violet') +
+      '</div>' +
+      (st.ops.length
+        ? '<div class="table-wrap"><table class="table" style="min-width:520px"><thead><tr>' +
+          '<th>Сотрудник</th><th>Получено</th><th>Выдал</th><th>Сдано</th><th>Принял</th></tr></thead><tbody>' +
+          st.ops.map((s) => {
+            const emp = WB.employeeById(s.employeeId);
+            return (
+              '<tr><td>' + (emp ? esc(emp.name) : esc(s.employeeId)) + '</td>' +
+              '<td class="mono">' + WB.fmtDateTime(s.out) + '</td><td>' + esc(s.outBy || '—') + '</td>' +
+              '<td class="mono">' + (s.in ? WB.fmtDateTime(s.in) : '—') + '</td><td>' + esc(s.inBy || '—') + '</td></tr>'
+            );
+          }).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty">Операций с этим устройством пока не было</div>')
+    );
+  }
+
+  function tabStats() {
+    /* --- по шкафу --- */
+    const lockerCards = WB.lockerStats().map((L) =>
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('layers', 18) + ' Шкаф ' + L.locker + '</h3>' +
+      '<div class="bar-item" style="grid-template-columns:120px 1fr 52px"><span>заполненность</span>' +
+      '<div class="bar-track"><div class="bar-fill" style="width:' + L.pct + '%"></div></div><span class="bar-num">' + L.pct + '%</span></div>' +
+      '<div class="stat-cards" style="grid-template-columns:repeat(3,1fr); margin:14px 0 0">' +
+      statCard('Слотов', L.slots, 'занято ' + L.occupied + ' · свободно ' + L.free, 'info') +
+      statCard('В шкафу', L.in_stock, 'на руках ' + L.issued, 'ok') +
+      statCard('Ремонт/изъято', L.repair + ' / ' + L.seized, 'закреплено ' + L.bound, 'warn') +
+      '</div></div>'
+    ).join('');
+
+    /* --- по устройству --- */
+    const q = (filters.statsSearch || '').trim().toLowerCase();
+    const devRows = WB.state.devices
+      .map((d) => ({ d: d, st: WB.deviceStats(d.id) }))
+      .filter((r) => !q || r.d.id.toLowerCase().includes(q) || r.d.model.toLowerCase().includes(q))
+      .sort((a, b) => b.st.count - a.st.count);
+
+    const devTable = devRows.length
+      ? '<div class="table-wrap"><table class="table"><thead><tr>' +
+        '<th>Устройство</th><th>Модель</th><th>Ячейка</th><th>Статус</th><th>Операций</th><th>На руках</th><th>Средний</th><th>Последняя выдача</th><th></th>' +
+        '</tr></thead><tbody>' +
+        devRows.slice(0, 60).map((r) => {
+          const emp = r.d.employeeId ? WB.employeeById(r.d.employeeId) : null;
+          return (
+            '<tr><td class="mono">' + esc(r.d.id) + '</td>' +
+            '<td>' + ICONS.forKind(r.d.kind, 16) + ' ' + esc(r.d.model) + '</td>' +
+            '<td class="mono">Ш' + r.d.locker + ' · ' + WB.cellText(r.d.row, r.d.col) + '</td>' +
+            '<td><span class="badge badge--' + WB.STATUS[r.d.status].tone + '">' + WB.STATUS[r.d.status].label + '</span>' +
+            (emp ? ' <span class="badge badge--info">' + esc(emp.name.split(' ')[0]) + '</span>' : '') + '</td>' +
+            '<td class="mono">' + r.st.count + '</td>' +
+            '<td class="mono">' + r.st.totalHours + ' ч</td>' +
+            '<td class="mono">' + r.st.avgHours + ' ч</td>' +
+            '<td class="mono">' + (r.st.lastOut ? WB.fmtDateTime(r.st.lastOut) : '—') + '</td>' +
+            '<td><button class="btn btn--ghost btn--sm" data-act="dev-history" data-id="' + esc(r.d.id) + '">История</button></td></tr>'
+          );
+        }).join('') +
+        '</tbody></table></div>'
+      : '<div class="empty">' + (WB.state.devices.length ? 'Ничего не найдено по запросу' : 'Устройства ещё не загружены — начните с вкладки «Ячейки» или «Загрузка»') + '</div>';
+
+    /* --- по сотруднику --- */
+    const empRows = WB.employeeStats();
+    const empTable = empRows.length
+      ? '<div class="table-wrap"><table class="table"><thead><tr>' +
+        '<th>Сотрудник</th><th>ID</th><th>Операций</th><th>Сейчас на руках</th><th>Всего на руках</th><th>Средний срок</th><th>Последняя выдача</th>' +
+        '</tr></thead><tbody>' +
+        empRows.map((r) =>
+          '<tr><td>' + esc(r.employee.name) + '</td>' +
+          '<td class="mono">' + esc(r.employee.id) + '</td>' +
+          '<td class="mono">' + r.count + '</td>' +
+          '<td>' + (r.held ? '<span class="badge badge--warn">' + esc(r.held.id) + '</span>' : '<span class="badge badge--ok">нет</span>') + '</td>' +
+          '<td class="mono">' + r.totalHours + ' ч</td>' +
+          '<td class="mono">' + r.avgHours + ' ч</td>' +
+          '<td class="mono">' + (r.lastOut ? WB.fmtDateTime(r.lastOut) : '—') + '</td></tr>'
+        ).join('') +
+        '</tbody></table></div>'
+      : '<div class="empty">Сотрудники ещё не добавлены</div>';
+
+    return (
+      head('Статистика', 'По шкафу · по устройству · по сотруднику') +
+      '<div class="split" style="grid-template-columns:1fr 1fr; margin-bottom:18px">' + lockerCards + '</div>' +
+      '<div class="card" style="margin-bottom:18px">' +
+      '<h3 class="card-title">' + ICONS.get('box', 18) + ' По устройству</h3>' +
+      '<div class="filters"><div class="input-wrap">' + ICONS.get('search', 18) +
+      '<input id="flStatsSearch" placeholder="Поиск: ID или модель" value="' + esc(filters.statsSearch) + '"></div></div>' +
+      devTable +
+      '</div>' +
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('users', 18) + ' По сотруднику</h3>' +
+      empTable +
+      '</div>'
+    );
+  }
+
+  /* ----- Доступы (только администратор приложения) ----- */
+  function tabAccess() {
+    if (!canManage()) {
+      return head('Доступы', '') +
+        '<div class="empty">Управлять доступами (назначать и снимать админов Хаба) может только администратор приложения</div>';
+    }
+    const counts = {
+      user: WB.state.users.filter((u) => u.role === 'user').length,
+      hub_admin: WB.state.users.filter((u) => u.role === 'hub_admin').length,
+      app_admin: WB.state.users.filter((u) => u.role === 'app_admin').length
+    };
+    return (
+      head('Доступы', 'Роли: Пользователь (смена и киоск) · Админ Хаба (все рабочие функции) · Администратор приложения (всё + управление доступами)',
+        '<button class="btn btn--primary" data-act="add-operator">' + ICONS.get('plus', 17) + ' Добавить пользователя</button>') +
+      '<div class="stat-cards">' +
+      statCard('Всего пользователей', WB.state.users.length, 'вход по бейджу', 'info') +
+      statCard('Пользователи Хаба', counts.user, 'работают в киоске', 'info') +
+      statCard('Админы Хаба', counts.hub_admin, 'все рабочие функции панели', 'violet') +
+      statCard('Администраторы приложения', counts.app_admin, 'управляют доступами', 'ok') +
+      '</div>' +
+      '<div class="card">' +
+      '<h3 class="card-title">' + ICONS.get('key', 18) + ' Реестр доступов</h3>' +
+      '<div class="table-wrap"><table class="table"><thead><tr>' +
+      '<th>Бейдж</th><th>ФИО</th><th>Роль</th><th>Добавлен</th><th></th></tr></thead><tbody>' +
+      WB.state.users.map((u) => {
+        const roleBtns =
+          u.role === 'user'
+            ? '<button class="btn btn--ghost btn--sm" data-act="role-hub" data-id="' + esc(u.id) + '">Назначить админом Хаба</button>'
+            : u.role === 'hub_admin'
+            ? '<button class="btn btn--danger btn--sm" data-act="role-user" data-id="' + esc(u.id) + '">Снять админа Хаба</button>'
+            : '<span class="badge badge--ok">максимальная роль</span>';
+        return (
+          '<tr><td class="mono">' + esc(u.id) + '</td>' +
+          '<td>' + esc(u.name) + '</td>' +
+          '<td><span class="badge badge--' + (WB.ROLES[u.role] || WB.ROLES.user).tone + '">' + esc(WB.roleLabel(u.role)) + '</span></td>' +
+          '<td class="mono">' + WB.fmtDate(u.createdAt) + '</td>' +
+          '<td><div class="table-actions">' + roleBtns +
+          '<button class="btn btn--ghost btn--sm" data-act="edit-operator" data-id="' + esc(u.id) + '">' + ICONS.get('edit', 15) + '</button>' +
+          '<button class="btn btn--danger btn--sm" data-act="del-operator" data-id="' + esc(u.id) + '">' + ICONS.get('trash', 15) + '</button>' +
+          '</div></td></tr>'
+        );
+      }).join('') +
+      '</tbody></table></div>' +
+      '<div class="hint-box" style="margin-top:14px">' + ICONS.get('info', 15) +
+      ' Назначать и снимать админов Хаба может только <b>администратор приложения</b>. ' +
+      'Админ Хаба работает со всеми рабочими функциями: устройства, ячейки, смена, сотрудники, загрузка, статистика, журнал.</div>' +
+      '</div>'
+    );
+  }
+
   /* ----- Ячейки: загрузка и изъятие ТСД ----- */
   const cellOps = {
     mode: 'load', /* load | seize */
@@ -688,7 +861,24 @@
       '<button class="btn btn--ghost" data-act="next-free">' + ICONS.get('refresh', 17) + ' Следующая свободная ячейка</button>' +
       '</div>' +
       '<div class="split">' +
-      '<div>' + (cellOps.mode === 'load' ? loadPanel : seizePanel) + '</div>' +
+      '<div>' +
+      (cellOps.mode === 'load' ? loadPanel : seizePanel) +
+      '<div class="card" style="margin-top:16px">' +
+      '<h3 class="card-title">' + ICONS.get('zap', 18) + ' Массовые операции</h3>' +
+      '<div class="hint-box" style="margin-bottom:12px">Список ТСД: по одному ID в строке или через запятую, ' +
+      'можно сразу с моделью — <code>ID;Модель;Тип</code>. Загрузка раскладывает по свободным ячейкам, изъятие освобождает их.</div>' +
+      '<textarea class="textarea" id="bulkList" placeholder="TSD-0001&#10;TSD-0002;Zebra TC52;td&#10;TSD-0003"></textarea>' +
+      '<div class="form-row" style="margin-top:12px">' +
+      '<button class="btn btn--primary" data-act="bulk-load">' + ICONS.get('upload', 17) + ' Загрузить списком</button>' +
+      '<button class="btn btn--danger" data-act="bulk-seize">' + ICONS.get('warn', 17) + ' Изъять списком</button>' +
+      '</div>' +
+      '<div class="form-row" style="margin-top:10px">' +
+      '<button class="btn btn--ghost" data-act="seize-locker" data-id="1">Изъять всё из Шкафа 1</button>' +
+      '<button class="btn btn--ghost" data-act="seize-locker" data-id="2">Изъять всё из Шкафа 2</button>' +
+      '</div>' +
+      '<div id="bulkReport" style="margin-top:12px"></div>' +
+      '</div>' +
+      '</div>' +
       '<div id="cellsMap">' + cellsMapHtml() + '</div>' +
       '</div>'
     );
@@ -813,22 +1003,24 @@
     }
   }
 
-  /* ----- Смена: операторы и атрибуция ----- */
+  /* ----- Смена: вход по бейджу и атрибуция ----- */
   function tabShift() {
     const cur = window.WBShift ? window.WBShift.current() : null;
     const started = window.WBShift ? window.WBShift.startedAt() : null;
     const s = WB.stats();
     const shiftLogs = WB.state.logs.filter((l) => l.type === 'shift');
-    const recent = WB.state.sessions.filter((x) => x.outBy && x.outBy !== '—').length;
+    const attributed = WB.state.sessions.filter((x) => x.outBy && x.outBy !== '—').length;
 
     return (
       head('Смена', 'Вход по бейджу: кто выдал ТСД и кто принял — фиксируется в каждой операции',
-        '<button class="btn btn--primary" data-act="add-operator">' + ICONS.get('plus', 17) + ' Добавить оператора</button>') +
+        canManage()
+          ? '<button class="btn btn--primary" data-act="add-operator">' + ICONS.get('plus', 17) + ' Добавить пользователя</button>'
+          : '') +
       '<div class="stat-cards">' +
-      statCard('Операторов', WB.state.operators.length, 'доступов по бейджу', 'info') +
+      statCard('Пользователей', WB.state.users.length, 'вход по бейджу', 'info') +
       statCard('Смена', cur ? 'открыта' : 'закрыта', cur ? esc(cur.name) : 'оператор не вошёл', cur ? 'ok' : 'warn') +
       statCard('Выдач на руках', s.openSessions + ' / ' + s.sessions, 'текущих / всего операций', 'violet') +
-      statCard('Атрибуция', recent, 'операций с указанием оператора', 'ok') +
+      statCard('Атрибуция', attributed, 'операций с указанием, кто выдал/принял', 'ok') +
       '</div>' +
       '<div class="split">' +
       '<div class="card">' +
@@ -836,22 +1028,20 @@
       (cur
         ? '<div class="emp-card"><div class="emp-avatar">' + esc(cur.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()) + '</div>' +
           '<div class="emp-meta"><div class="emp-name">' + esc(cur.name) + '</div>' +
-          '<div class="emp-role">бейдж ' + esc(cur.id) + ' · ' + esc(cur.role) + ' · вход ' + WB.fmtDateTime(started) + '</div></div>' +
+          '<div class="emp-role">бейдж ' + esc(cur.id) + ' · вход ' + WB.fmtDateTime(started) + '</div></div>' +
           '<button class="btn btn--danger btn--sm" data-act="shift-out">Завершить смену</button></div>'
-        : '<div class="empty">Смена не открыта. Операторы входят по бейджу на главном экране.</div>') +
-      '<h3 class="card-title" style="margin-top:18px">' + ICONS.get('shield', 18) + ' Операторы (' + WB.state.operators.length + ')</h3>' +
-      '<div class="table-wrap"><table class="table" style="min-width:520px"><thead><tr>' +
-      '<th>Бейдж</th><th>ФИО</th><th>Роль</th><th></th></tr></thead><tbody>' +
-      WB.state.operators.map((o) =>
-        '<tr><td class="mono">' + esc(o.id) + '</td>' +
-        '<td>' + esc(o.name) + '</td>' +
-        '<td style="opacity:.75">' + esc(o.role) + '</td>' +
-        '<td><div class="table-actions">' +
-        '<button class="btn btn--ghost btn--sm" data-act="edit-operator" data-id="' + esc(o.id) + '">' + ICONS.get('edit', 15) + '</button>' +
-        '<button class="btn btn--danger btn--sm" data-act="del-operator" data-id="' + esc(o.id) + '">' + ICONS.get('trash', 15) + '</button>' +
-        '</div></td></tr>'
+        : '<div class="empty">Смена не открыта. Пользователи входят по бейджу на главном экране.</div>') +
+      '<h3 class="card-title" style="margin-top:18px">' + ICONS.get('shield', 18) + ' Кто может работать (' + WB.state.users.length + ')</h3>' +
+      '<div class="table-wrap"><table class="table" style="min-width:560px"><thead><tr>' +
+      '<th>Бейдж</th><th>ФИО</th><th>Роль</th><th>Смена</th></tr></thead><tbody>' +
+      WB.state.users.map((u) =>
+        '<tr><td class="mono">' + esc(u.id) + '</td>' +
+        '<td>' + esc(u.name) + '</td>' +
+        '<td><span class="badge badge--' + (WB.ROLES[u.role] || WB.ROLES.user).tone + '">' + esc(WB.roleLabel(u.role)) + '</span></td>' +
+        '<td>' + (cur && cur.id === u.id ? '<span class="badge badge--ok">в смене</span>' : '<span style="opacity:.5">—</span>') + '</td></tr>'
       ).join('') +
       '</tbody></table></div>' +
+      (canManage() ? '' : '<div class="hint-box" style="margin-top:12px">Составом пользователей и ролями управляет администратор приложения (вкладка «Доступы»)</div>') +
       '</div>' +
       '<div class="card">' +
       '<h3 class="card-title">' + ICONS.get('history', 18) + ' Входы и выходы</h3>' +
@@ -862,18 +1052,22 @@
     );
   }
 
-  function operatorModal(existingId) {
-    const o = existingId ? WB.operatorById(existingId) : null;
+  /* добавление/изменение пользователя (доступы) */
+  function userModal(existingId) {
+    const u = existingId ? WB.userById(existingId) : null;
+    const roleOptions = Object.keys(WB.ROLES)
+      .map((r) => '<option value="' + r + '"' + (u && u.role === r ? ' selected' : (!u && r === 'user' ? ' selected' : '')) + '>' + esc(WB.ROLES[r].label) + '</option>')
+      .join('');
     UI.openModal(
-      o ? 'Оператор ' + o.id : 'Новый оператор',
-      'Оператор входит в систему по ID бейджа',
+      u ? 'Пользователь ' + u.id : 'Новый пользователь',
+      'Доступ по бейджу' + (canManage() ? '' : ' · роль назначает администратор приложения'),
       '<form id="opForm"><div class="form-grid">' +
       '<div class="field"><label class="field-label" for="opId">ID бейджа</label>' +
-      '<input class="input" id="opId" value="' + esc(o ? o.id : '') + '" placeholder="200005"></div>' +
+      '<input class="input" id="opId" value="' + esc(u ? u.id : '') + '" placeholder="919576"></div>' +
       '<div class="field"><label class="field-label" for="opName">ФИО</label>' +
-      '<input class="input" id="opName" value="' + esc(o ? o.name : '') + '" placeholder="Иванов Иван Иванович"></div>' +
+      '<input class="input" id="opName" value="' + esc(u ? u.name : '') + '" placeholder="Иванов Иван Иванович"></div>' +
       '<div class="field"><label class="field-label" for="opRole">Роль</label>' +
-      '<input class="input" id="opRole" value="' + esc(o ? o.role : '') + '" placeholder="Оператор выдачи"></div>' +
+      '<select class="select" id="opRole"' + (canManage() ? '' : ' disabled') + '>' + roleOptions + '</select></div>' +
       '</div><div class="modal-actions" style="margin-top:16px">' +
       '<button class="btn btn--ghost" type="button" id="modalCancel">Отмена</button>' +
       '<button class="btn btn--primary" type="submit">' + ICONS.get('save', 17) + ' Сохранить</button>' +
@@ -881,13 +1075,17 @@
     );
     $('opForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const res = WB.upsertOperator({ id: $('opId').value, name: $('opName').value, role: $('opRole').value });
+      const res = WB.upsertUser({
+        id: $('opId').value,
+        name: $('opName').value,
+        role: canManage() ? $('opRole').value : u ? u.role : 'user'
+      });
       if (!res.ok) {
         UI.toast('Не удалось сохранить', res.errors.join('. '), true);
         return;
       }
       UI.closeModal();
-      UI.toast('Сохранено', res.operator.name + ' (бейдж ' + res.operator.id + ')');
+      UI.toast('Сохранено', res.user.name + ' (бейдж ' + res.user.id + ') · ' + WB.roleLabel(res.user.role));
       renderTab();
     });
     $('modalCancel').addEventListener('click', () => UI.closeModal());
@@ -983,6 +1181,18 @@
     );
   }
 
+  /* отчёт массовых операций */
+  function renderBulkReport(title, summary, lines) {
+    const el = $('bulkReport');
+    if (!el) return;
+    el.innerHTML =
+      '<div class="hint-box"><b>' + esc(title) + '</b> — ' + esc(summary) +
+      (lines && lines.length
+        ? '<br>' + lines.slice(0, 10).map(esc).join('<br>') + (lines.length > 10 ? '<br>… ещё ' + (lines.length - 10) : '')
+        : '') +
+      '</div>';
+  }
+
   /* ------------------ делегирование действий ------------------ */
   function bindTab() {
     const main = $('adminMain');
@@ -1029,19 +1239,48 @@
             UI.toast('События очищены', 'Операции «получено / сдано» не затронуты');
             renderTab();
           }
-        } else if (act === 'add-admin') {
-          const val = $('newAdminId').value;
-          const res = WB.addAdminId(val);
-          if (!res.ok) UI.toast('Ошибка', res.errors.join('. '), true);
-          else {
-            UI.toast('Добавлено', 'Админский ID ' + val.toUpperCase() + ' добавлен');
-            renderTab();
+        } else if (act === 'dev-history') {
+          deviceHistoryModal(id);
+        } else if (act === 'go-gsheet') {
+          tab = 'gsheet';
+          renderNav();
+          renderTab();
+        } else if (act === 'bulk-load') {
+          const text = $('bulkList') ? $('bulkList').value : '';
+          if (!text.trim()) {
+            UI.toast('Список пуст', 'Вставьте ID ТСД — по одному в строке', true);
+            return;
           }
-        } else if (act === 'del-admin') {
-          const res = WB.removeAdminId(id);
-          if (!res.ok) UI.toast('Ошибка', res.errors.join('. '), true);
-          else {
-            UI.toast('Удалено', 'Админский ID ' + id + ' удалён');
+          const res = WB.bulkLoad(text, {
+            model: $('loadModel') ? $('loadModel').value : '',
+            kind: $('loadKind') ? $('loadKind').value : 'other',
+            note: $('loadNote') ? $('loadNote').value : ''
+          });
+          renderBulkReport('Загрузка списком', 'загружено ' + res.added.length +
+            (res.skipped.length ? ', пропущено ' + res.skipped.length : '') +
+            (res.errors.length ? ', ошибок ' + res.errors.length : ''), res.log.concat(res.skipped, res.errors));
+          UI.toast('Массовая загрузка', 'Загружено ' + res.added.length + (res.errors.length ? ', ошибок ' + res.errors.length : ''), !!res.errors.length);
+        } else if (act === 'bulk-seize') {
+          const text = $('bulkList') ? $('bulkList').value : '';
+          if (!text.trim()) {
+            UI.toast('Список пуст', 'Вставьте ID ТСД для изъятия', true);
+            return;
+          }
+          if (confirm('Изъять устройства из списка? Ячейки освободятся.')) {
+            const res = WB.bulkSeize(text);
+            renderBulkReport('Изъятие списком', 'изъято ' + res.done.length + (res.errors.length ? ', ошибок ' + res.errors.length : ''), res.errors);
+            UI.toast('Массовое изъятие', 'Изъято ' + res.done.length + (res.errors.length ? ', ошибок ' + res.errors.length : ''), !!res.errors.length);
+          }
+        } else if (act === 'seize-locker') {
+          const n = parseInt(id, 10);
+          const occupied = WB.lockerStats()[n - 1].occupied;
+          if (!occupied) {
+            UI.toast('Пусто', 'В шкафу ' + n + ' нет устройств', true);
+            return;
+          }
+          if (confirm('Изъять ВСЕ устройства из Шкафа ' + n + '? Количество: ' + occupied + '. Ячейки освободятся.')) {
+            const res = WB.seizeLocker(n);
+            UI.toast('Шкаф ' + n + ' очищен', 'Изъято устройств: ' + res.done.length);
             renderTab();
           }
         } else if (act === 'gs-ping') {
@@ -1099,15 +1338,51 @@
         } else if (act === 'seize-run') {
           seizeModal(id);
         } else if (act === 'add-operator') {
-          operatorModal(null);
+          if (!canManage()) {
+            UI.toast('Нет прав', 'Пользователями и ролями управляет администратор приложения', true);
+            return;
+          }
+          userModal(null);
         } else if (act === 'edit-operator') {
-          operatorModal(id);
+          if (!canManage()) {
+            UI.toast('Нет прав', 'Пользователями и ролями управляет администратор приложения', true);
+            return;
+          }
+          userModal(id);
         } else if (act === 'del-operator') {
-          if (confirm('Удалить оператора ' + id + '?')) {
-            const res = WB.removeOperator(id);
+          if (!canManage()) {
+            UI.toast('Нет прав', 'Пользователями и ролями управляет администратор приложения', true);
+            return;
+          }
+          if (confirm('Удалить доступ ' + id + '? Пользователь больше не сможет войти по бейджу.')) {
+            const res = WB.removeUser(id);
             if (!res.ok) UI.toast('Ошибка', res.errors.join('. '), true);
             else {
-              UI.toast('Удалён', 'Оператор ' + id + ' больше не сможет войти по бейджу');
+              UI.toast('Удалён', 'Доступ ' + id + ' отозван');
+              renderTab();
+            }
+          }
+        } else if (act === 'role-hub') {
+          if (!canManage()) {
+            UI.toast('Нет прав', 'Назначать админов Хаба может только администратор приложения', true);
+            return;
+          }
+          const res = WB.setUserRole(id, 'hub_admin');
+          if (!res.ok) UI.toast('Ошибка', res.errors.join('. '), true);
+          else {
+            UI.toast('Назначен админом Хаба', res.user.name + ' (' + res.user.id + ')');
+            renderTab();
+          }
+        } else if (act === 'role-user') {
+          if (!canManage()) {
+            UI.toast('Нет прав', 'Снимать админов Хаба может только администратор приложения', true);
+            return;
+          }
+          if (confirm('Снять админа Хаба? Останется роль «Пользователь» — работа в киоске.')) {
+            const res = WB.setUserRole(id, 'user');
+            if (!res.ok) UI.toast('Ошибка', res.errors.join('. '), true);
+            else {
+              UI.toast('Админ Хаба снят', res.user.name + ' (' + res.user.id + ') — роль «Пользователь»');
               renderTab();
             }
           }
@@ -1147,6 +1422,18 @@
         const pos = flSesSearch.selectionStart;
         renderTab();
         const again = $('flSesSearch');
+        again.focus();
+        again.setSelectionRange(pos, pos);
+      });
+    }
+
+    const flStatsSearch = $('flStatsSearch');
+    if (flStatsSearch) {
+      flStatsSearch.addEventListener('input', () => {
+        filters.statsSearch = flStatsSearch.value;
+        const pos = flStatsSearch.selectionStart;
+        renderTab();
+        const again = $('flStatsSearch');
         again.focus();
         again.setSelectionRange(pos, pos);
       });
@@ -1266,8 +1553,8 @@
     $('adminBackBtn').addEventListener('click', closeAdmin);
 
     $('btnLogout').addEventListener('click', () => {
-      adminId = null;
-      window.__WB_OPERATOR = 'киоск';
+      adminUser = null;
+      window.__WB_OPERATOR = window.WBShift && window.WBShift.current() ? window.WB_OPERATOR : '—';
       sessionStorage.removeItem('wb_lockers_admin');
       $('adminShell').hidden = true;
       $('adminLogin').hidden = false;
@@ -1278,19 +1565,24 @@
       ev.preventDefault();
       const val = $('adminIdInput').value.trim();
       if (!val) return;
-      if (WB.isAdmin(val)) {
-        adminId = val.toUpperCase();
-        sessionStorage.setItem('wb_lockers_admin', adminId);
+      const u = WB.userById(val);
+      if (u && WB.isAdminUser(u.id)) {
+        adminUser = u;
+        sessionStorage.setItem('wb_lockers_admin', u.id);
         $('adminIdInput').value = '';
-        UI.toast('Доступ разрешён', 'Добро пожаловать, ' + adminId);
+        UI.toast('Доступ разрешён', u.name + ' · ' + WB.roleLabel(u.role));
         showShell();
+        if (tab === 'access' && !canManage()) tab = 'overview';
+      } else if (u) {
+        $('adminIdInput').value = '';
+        UI.toast('Нет прав администратора', u.name + ' — ' + WB.roleLabel(u.role) + '. Нужна роль админа Хаба или администратора приложения', true);
       } else {
         $('adminIdInput').value = '';
         const wrap = $('adminIdWrap');
         wrap.classList.remove('shake');
         void wrap.offsetWidth;
         wrap.classList.add('shake');
-        UI.toast('Доступ запрещён', 'ID ' + val + ' не является админским', true);
+        UI.toast('Доступ запрещён', 'Бейдж ' + val + ' нет в реестре пользователей', true);
       }
     });
   });

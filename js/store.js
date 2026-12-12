@@ -11,7 +11,7 @@
 (function (global) {
   'use strict';
 
-  const STORAGE_KEY = 'wb_lockers_v1';
+  const STORAGE_KEY = 'wb_lockers_v2';
 
   /* подключённый Google Apps Script Web App (лист: WB Lockers) */
   const DEFAULT_GS_URL =
@@ -138,7 +138,8 @@
     emit();
   }
 
-  /* ------------------ демо-данные ------------------ */
+  /* ------------------ каталог, роли и реестр доступов ------------------ */
+  /* Каталог моделей — подсказки в формах (можно загружать любые другие) */
   const DEMO_MODELS = [
     { model: 'Zebra TC52', brand: 'Zebra', kind: 'td' },
     { model: 'Zebra TC22', brand: 'Zebra', kind: 'td' },
@@ -153,51 +154,41 @@
     { model: 'Motorola P185', brand: 'Motorola', kind: 'radio' }
   ];
 
-  const DEMO_OPERATORS = [
-    { id: '200001', name: 'Ковалёв Андрей Николаевич', role: 'Оператор выдачи' },
-    { id: '200002', name: 'Гусева Ирина Павловна', role: 'Оператор выдачи' },
-    { id: '200003', name: 'Соловьёв Максим Игоревич', role: 'Старший смены' },
-    { id: '200004', name: 'Мельникова Ольга Викторовна', role: 'Оператор приёмки' }
+  /* Ролевые модели:
+     user      — пользователь Хаба: работает в киоске (смена), выдаёт и принимает ТСД;
+     hub_admin — админ Хаба: все рабочие функции панели (устройства, ячейки,
+                 сотрудники, загрузка, статистика, журнал), но не управляет доступами;
+     app_admin — администратор приложения: всё то же + назначает и снимает
+                 админов Хаба и управляет реестром доступов. */
+  const ROLES = {
+    user: { label: 'Пользователь', tone: 'info' },
+    hub_admin: { label: 'Админ Хаба', tone: 'violet' },
+    app_admin: { label: 'Админ приложения', tone: 'ok' }
+  };
+
+  /* Реальные пользователи и администраторы Хаба (вход по бейджу) */
+  const INITIAL_USERS = [
+    { id: '919576', name: 'Перфильева Анна Михайловна', role: 'hub_admin' },
+    { id: '374314', name: 'Перфильева Вера Михайловна', role: 'hub_admin' },
+    { id: '5565066', name: 'Ульянина Евгения Романовна', role: 'hub_admin' },
+    { id: '279757', name: 'Шарафутдинова эльвина Фаридовна', role: 'hub_admin' },
+    { id: '87786', name: 'Кукота Артем Андреевич', role: 'app_admin' },
+    { id: '266765', name: 'Оболонин Александр Вячеславович', role: 'app_admin' },
+    { id: '187236', name: 'Азатян Симон Артурович', role: 'app_admin' },
+    { id: '297361', name: 'Тимофеев Михаил Денисович', role: 'app_admin' },
+    { id: '3765894', name: 'Честных Егор Алексеевич', role: 'app_admin' },
+    { id: '382778', name: 'Хальзов Михаил Денисович', role: 'app_admin' }
   ];
 
-  const DEMO_EMPLOYEES = [
-    { id: '100001', name: 'Иванов Иван Иванович', role: 'Комплектатор', team: 'Отгрузка' },
-    { id: '100002', name: 'Петрова Мария Сергеевна', role: 'Старший смены', team: 'Приёмка' },
-    { id: '100003', name: 'Сидоров Алексей Петрович', role: 'Оператор ТСД', team: 'Приёмка' },
-    { id: '100004', name: 'Кузнецова Елена Владимировна', role: 'Контролёр ОКК', team: 'Контроль' },
-    { id: '100005', name: 'Смирнов Дмитрий Олегович', role: 'Водитель погрузчика', team: 'Хранение' },
-    { id: '100006', name: 'Волкова Анна Андреевна', role: 'Упаковщик', team: 'Отгрузка' },
-    { id: '100007', name: 'Николаев Сергей Игоревич', role: 'Логист', team: 'Логистика' },
-    { id: '100008', name: 'Фёдорова Ольга Дмитриевна', role: 'Оператор WMS', team: 'Логистика' },
-    { id: '100009', name: 'Морозов Артём Романович', role: 'Комплектатор', team: 'Отгрузка' },
-    { id: '100010', name: 'Лебедева Наталья Павловна', role: 'Старший смены', team: 'Хранение' },
-    { id: '100011', name: 'Павлов Кирилл Андреевич', role: 'Оператор ТСД', team: 'Приёмка' },
-    { id: '100012', name: 'Козлова Виктория Сергеевна', role: 'Упаковщик', team: 'Упаковка' },
-    { id: '100013', name: 'Новиков Максим Денисович', role: 'Комплектатор', team: 'Упаковка' },
-    { id: '100014', name: 'Романова Софья Ильинична', role: 'Контролёр ОКК', team: 'Контроль' },
-    { id: '100015', name: 'Егоров Вадим Олегович', role: 'Водитель погрузчика', team: 'Хранение' },
-    { id: '100016', name: 'Тихонова Ксения Юрьевна', role: 'Оператор WMS', team: 'Логистика' }
-  ];
-
-  /* детерминированный ГПСЧ, чтобы демо-раскладка была стабильной */
-  function makeRnd(seed) {    let s = seed || 20261212;
-    return function () {
-      s = (s * 1103515245 + 12345) % 2147483648;
-      return s / 2147483648;
-    };
-  }
-
+  /* Чистый запуск с нуля: все ячейки пустые, журналы пустые */
   function seed() {
-    const rnd = makeRnd(20261212);
     const now = nowIso();
-    const rotationDays = 30;
-    const st = {
-      version: 1,
+    return {
+      version: 2,
       createdAt: now,
       settings: {
         campus: 'Склад оборудования · СЦ',
-        adminIds: ['ADMIN-001', '909090'],
-        rotationDays: rotationDays,
+        rotationDays: 30,
         autoResetSec: 10,
         gsheet: {
           url: DEFAULT_GS_URL,
@@ -208,128 +199,14 @@
           lastResult: ''
         }
       },
-      employees: DEMO_EMPLOYEES.map(function (e) {
-        return { id: e.id, name: e.name, role: e.role, team: e.team, createdAt: now };
+      users: INITIAL_USERS.map(function (u) {
+        return { id: u.id, name: u.name, role: u.role, createdAt: now };
       }),
-      operators: DEMO_OPERATORS.map(function (o) {
-        return { id: o.id, name: o.name, role: o.role, createdAt: now };
-      }),
+      employees: [],
       devices: [],
-      logs: []
+      logs: [],
+      sessions: []
     };
-
-    const counters = {};
-    const loadPerEmployee = {};
-    const caps = {};
-    const issuedSeen = {};
-    DEMO_EMPLOYEES.forEach(function (e) {
-      caps[e.id] = 2 + Math.floor(rnd() * 3); /* 2–4 устройства на сотрудника */
-      loadPerEmployee[e.id] = 0;
-    });
-    st.sessions = [];
-
-    LOCKERS.forEach(function (locker) {
-      ROWS.forEach(function (row) {
-        COLS.forEach(function (col) {
-          const r = rnd();
-          if (r < 0.16) return; /* свободная ячейка */
-          const m = DEMO_MODELS[Math.floor(rnd() * DEMO_MODELS.length)];
-          const prefix = (KINDS[m.kind] || KINDS.other).prefix;
-          counters[prefix] = (counters[prefix] || 0) + 1;
-          const id = prefix + '-' + String(counters[prefix]).padStart(4, '0');
-
-          const dev = {
-            id: id,
-            model: m.model,
-            brand: m.brand,
-            kind: m.kind,
-            locker: locker,
-            row: row,
-            col: col,
-            status: 'in_stock',
-            employeeId: null,
-            issuedAt: null,
-            dueAt: null,
-            note: '',
-            updatedAt: now
-          };
-
-          /* ~62% устройств закреплено за сотрудниками */
-          if (rnd() < 0.62) {
-            for (let attempt = 0; attempt < 6; attempt++) {
-              const emp = DEMO_EMPLOYEES[Math.floor(rnd() * DEMO_EMPLOYEES.length)];
-              if (loadPerEmployee[emp.id] < caps[emp.id]) {
-                dev.employeeId = emp.id;
-                loadPerEmployee[emp.id] += 1;
-                break;
-              }
-            }
-          }
-
-          /* часть закреплённых устройств уже "на руках" — но не больше одного на сотрудника */
-          if (dev.employeeId && !issuedSeen[dev.employeeId] && rnd() < 0.5) {
-            issuedSeen[dev.employeeId] = true;
-            dev.status = 'issued';
-            const issuedDaysAgo = Math.floor(rnd() * rotationDays);
-            dev.issuedAt = addDays(now, -issuedDaysAgo);
-            dev.dueAt = addDays(dev.issuedAt, rotationDays);
-            st.sessions.push({
-              id: 'ses_' + dev.id,
-              deviceId: dev.id,
-              employeeId: dev.employeeId,
-              out: dev.issuedAt,
-              outBy: DEMO_OPERATORS[Math.floor(rnd() * DEMO_OPERATORS.length)].name,
-              in: null,
-              inBy: null
-            });
-          } else if (!dev.employeeId && rnd() < 0.05) {
-            dev.status = 'repair';
-          }
-
-          st.devices.push(dev);
-        });
-      });
-    });
-
-    /* завершённые операции «кто когда получил и когда сдал» */
-    for (let i = 0; i < 24; i++) {
-      const d = st.devices[Math.floor(rnd() * st.devices.length)];
-      const e = st.employees[Math.floor(rnd() * st.employees.length)];
-      const outDaysAgo = 3 + Math.floor(rnd() * 40);
-      const durHours = 2 + Math.floor(rnd() * 26);
-      const out = addDays(now, -outDaysAgo);
-      st.sessions.push({
-        id: 'ses_h' + i,
-        deviceId: d.id,
-        employeeId: e.id,
-        out: out,
-        outBy: DEMO_OPERATORS[Math.floor(rnd() * DEMO_OPERATORS.length)].name,
-        in: new Date(new Date(out).getTime() + durHours * 3600000).toISOString(),
-        inBy: DEMO_OPERATORS[Math.floor(rnd() * DEMO_OPERATORS.length)].name
-      });
-    }
-
-    /* короткий журнал операций */
-    const sampleLogs = [
-      { type: 'issue', text: 'Выдача {dev} сотруднику {emp}' },
-      { type: 'return', text: 'Возврат {dev} в ячейку' },
-      { type: 'issue', text: 'Выдача {dev} сотруднику {emp}' },
-      { type: 'rotate', text: 'Плановая ротация закреплений выполнена' }
-    ];
-    sampleLogs.forEach(function (l, i) {
-      const d = st.devices[Math.floor(rnd() * st.devices.length)];
-      const e = st.employees[Math.floor(rnd() * st.employees.length)];
-      st.logs.push({
-        id: 'log' + i + '_' + Math.floor(rnd() * 1e6),
-        ts: addDays(now, -(i + 1) * 0.6),
-        type: l.type,
-        device: d ? d.id : '—',
-        employee: e ? e.id : '—',
-        text: l.text.replace('{dev}', d ? d.id : '—').replace('{emp}', e ? e.id + ' · ' + e.name : '—')
-      });
-    });
-
-    return st;
   }
 
   function migrate(st) {
@@ -346,7 +223,28 @@
     if (!Array.isArray(st.devices)) st.devices = [];
     if (!Array.isArray(st.logs)) st.logs = [];
     if (!Array.isArray(st.sessions)) st.sessions = [];
-    if (!Array.isArray(st.operators)) st.operators = seed().operators;
+    /* реестр доступов; старый список «operators» переносим как админов Хаба */
+    if (!Array.isArray(st.users) || !st.users.length) {
+      const legacy = Array.isArray(st.operators)
+        ? st.operators.map(function (o) {
+            return { id: o.id, name: o.name, role: 'hub_admin', createdAt: o.createdAt || nowIso() };
+          })
+        : [];
+      const seen = {};
+      st.users = legacy
+        .concat(
+          INITIAL_USERS.map(function (u) {
+            return { id: u.id, name: u.name, role: u.role, createdAt: nowIso() };
+          })
+        )
+        .filter(function (u) {
+          const k = 'u' + u.id;
+          if (seen[k]) return false;
+          seen[k] = true;
+          return true;
+        });
+    }
+    delete st.operators;
     return st;
   }
 
@@ -691,9 +589,7 @@
     if (!name) errors.push('Не указано имя сотрудника');
     const existing = employeeById(id);
     if (!existing && id && employeeById(id)) errors.push('Сотрудник с ID ' + id + ' уже существует');
-    if (!existing && state.settings.adminIds.some(function (a) { return normUp(a) === normUp(id); })) {
-      errors.push('ID ' + id + ' зарезервирован для администратора');
-    }
+    if (id && userById(id)) errors.push('ID ' + id + ' уже занят пользователем Хаба');
     if (errors.length) return { ok: false, errors: errors };
 
     let emp = existing;
@@ -724,35 +620,6 @@
     return { ok: true };
   }
 
-  function isAdmin(id) {
-    const key = normUp(id);
-    return state.settings.adminIds.some(function (a) {
-      return normUp(a) === key;
-    });
-  }
-
-  function addAdminId(id) {
-    const v = normUp(id);
-    if (!v) return { ok: false, errors: ['Введите ID администратора'] };
-    if (isAdmin(v)) return { ok: false, errors: ['Такой админский ID уже добавлен'] };
-    if (employeeById(v)) return { ok: false, errors: ['ID занят сотрудником'] };
-    state.settings.adminIds.push(v);
-    addLog('admin', 'Добавлен админский ID ' + v, '—', v);
-    save();
-    return { ok: true };
-  }
-
-  function removeAdminId(id) {
-    const v = normUp(id);
-    if (state.settings.adminIds.length <= 1) return { ok: false, errors: ['Должен остаться хотя бы один админский ID'] };
-    state.settings.adminIds = state.settings.adminIds.filter(function (a) {
-      return normUp(a) !== v;
-    });
-    addLog('admin', 'Удалён админский ID ' + v, '—', v);
-    save();
-    return { ok: true };
-  }
-
   function updateSettings(patch) {
     const s = state.settings;
     if (patch.campus !== undefined) s.campus = norm(patch.campus);
@@ -771,49 +638,265 @@
     return { ok: true };
   }
 
-  /* ------------------ операторы смены ------------------ */
-  function operatorById(id) {
+  /* ------------------ пользователи и ролевые модели ------------------ */
+  function userById(id) {
     const key = normUp(id);
     return (
-      state.operators.find(function (o) {
-        return normUp(o.id) === key;
+      state.users.find(function (u) {
+        return normUp(u.id) === key;
       }) || null
     );
   }
 
-  function upsertOperator(data) {
+  function roleLabel(role) {
+    return (ROLES[role] || ROLES.user).label;
+  }
+
+  /* админ Хаба или администратор приложения */
+  function isAdminUser(id) {
+    const u = userById(id);
+    return !!(u && (u.role === 'hub_admin' || u.role === 'app_admin'));
+  }
+
+  /* только администратор приложения управляет доступами */
+  function canManageAccess(id) {
+    const u = userById(id);
+    return !!(u && u.role === 'app_admin');
+  }
+
+  function upsertUser(data) {
     const errors = [];
     const id = norm(data.id);
     const name = norm(data.name);
-    if (!id) errors.push('Не указан ID бейджа оператора');
-    if (!name) errors.push('Не указано имя оператора');
-    const existing = operatorById(id);
-    if (!existing && id && operatorById(id)) errors.push('Оператор с ID ' + id + ' уже есть');
+    if (!id) errors.push('Не указан ID бейджа');
+    if (!name) errors.push('Не указано имя пользователя');
+    const existing = userById(id);
+    if (!existing && id && userById(id)) errors.push('Пользователь с ID ' + id + ' уже есть');
     if (id && employeeById(id)) errors.push('ID ' + id + ' уже занят сотрудником склада');
     if (errors.length) return { ok: false, errors: errors };
 
-    let op = existing;
-    if (!op) {
-      op = { id: id, createdAt: nowIso() };
-      state.operators.push(op);
+    let u = existing;
+    if (!u) {
+      u = { id: id, createdAt: nowIso() };
+      state.users.push(u);
     }
-    op.name = name;
-    op.role = norm(data.role) || 'Оператор';
-    addLog(existing ? 'edit' : 'add', (existing ? 'Изменён оператор ' : 'Добавлен оператор ') + op.id + ' · ' + op.name, '—', '—');
+    u.name = name;
+    u.role = ROLES[data.role] ? data.role : 'user';
+    addLog(existing ? 'edit' : 'add', (existing ? 'Изменён доступ ' : 'Добавлен доступ ') + u.id + ' · ' + u.name + ' — ' + roleLabel(u.role), '—', '—');
     save();
-    return { ok: true, operator: op };
+    return { ok: true, user: u };
   }
 
-  function removeOperator(id) {
-    const op = operatorById(id);
-    if (!op) return { ok: false, errors: ['Оператор не найден'] };
-    if (state.operators.length <= 1) return { ok: false, errors: ['Должен остаться хотя бы один оператор'] };
-    state.operators = state.operators.filter(function (o) {
-      return o !== op;
+  /* назначить / снять админа Хаба (только администратор приложения) */
+  function setUserRole(id, role) {
+    const u = userById(id);
+    if (!u) return { ok: false, errors: ['Пользователь не найден'] };
+    if (!ROLES[role]) return { ok: false, errors: ['Неизвестная роль'] };
+    if (u.role === role) return { ok: false, errors: ['Роль уже установлена'] };
+    const from = roleLabel(u.role);
+    u.role = role;
+    addLog('admin', 'Смена роли: ' + u.name + ' (' + u.id + ') — ' + from + ' → ' + roleLabel(role), '—', '—');
+    save();
+    return { ok: true, user: u };
+  }
+
+  function removeUser(id) {
+    const u = userById(id);
+    if (!u) return { ok: false, errors: ['Пользователь не найден'] };
+    const adminsLeft = state.users.filter(function (x) {
+      return x.role === 'app_admin';
+    }).length;
+    if (u.role === 'app_admin' && adminsLeft <= 1) {
+      return { ok: false, errors: ['Должен остаться хотя бы один администратор приложения'] };
+    }
+    state.users = state.users.filter(function (x) {
+      return x !== u;
     });
-    addLog('remove', 'Удалён оператор ' + op.id + ' · ' + op.name, '—', '—');
+    addLog('remove', 'Удалён доступ ' + u.id + ' · ' + u.name, '—', '—');
     save();
     return { ok: true };
+  }
+
+  /* ------------------ статистика ------------------ */
+  function hoursBetween(outIso, inIso) {
+    return (new Date(inIso || Date.now()).getTime() - new Date(outIso).getTime()) / 3600000;
+  }
+
+  /* по шкафу: заполненность и статусы */
+  function lockerStats() {
+    return LOCKERS.map(function (locker) {
+      const s = {
+        locker: locker,
+        slots: ROWS.length * COLS.length,
+        occupied: 0,
+        free: 0,
+        in_stock: 0,
+        issued: 0,
+        repair: 0,
+        seized: 0,
+        bound: 0
+      };
+      ROWS.forEach(function (row) {
+        COLS.forEach(function (col) {
+          const d = deviceAt(locker, row, col);
+          if (!d) {
+            s.free += 1;
+            return;
+          }
+          s.occupied += 1;
+          if (s[d.status] !== undefined) s[d.status] += 1;
+          if (d.employeeId) s.bound += 1;
+        });
+      });
+      s.pct = Math.round((s.occupied / s.slots) * 100);
+      return s;
+    });
+  }
+
+  /* по устройству: операции и время на руках */
+  function deviceStats(id) {
+    const dev = deviceById(id);
+    if (!dev) return null;
+    const ops = sessionsOf(dev.id);
+    let hours = 0;
+    ops.forEach(function (o) {
+      hours += hoursBetween(o.out, o.in);
+    });
+    return {
+      device: dev,
+      ops: ops,
+      count: ops.length,
+      totalHours: Math.round(hours),
+      avgHours: ops.length ? Math.round(hours / ops.length) : 0,
+      lastOut: ops.length ? ops[0].out : null,
+      holder: dev.employeeId ? employeeById(dev.employeeId) : null
+    };
+  }
+
+  /* по сотруднику: сколько получал и как долго держал */
+  function employeeStats() {
+    return state.employees
+      .map(function (e) {
+        const ops = sessionsOf(e.id);
+        let hours = 0;
+        ops.forEach(function (o) {
+          hours += hoursBetween(o.out, o.in);
+        });
+        return {
+          employee: e,
+          count: ops.length,
+          active: ops.filter(function (o) {
+            return !o.in;
+          }).length,
+          totalHours: Math.round(hours),
+          avgHours: ops.length ? Math.round(hours / ops.length) : 0,
+          held: heldDeviceOf(e.id),
+          lastOut: ops.length ? ops[0].out : null
+        };
+      })
+      .sort(function (a, b) {
+        return b.count - a.count;
+      });
+  }
+
+  /* ------------------ массовые операции ------------------ */
+  /* список строк: "ID" или "ID;Модель;Тип" */
+  function bulkLoad(listText, defaults) {
+    const added = [];
+    const skipped = [];
+    const errors = [];
+    const log = [];
+    String(listText || '')
+      .split(/[\r\n,]+/)
+      .forEach(function (line) {
+        const p = norm(line).split(/[;\t]/).map(function (x) {
+          return norm(x);
+        });
+        const id = p[0];
+        if (!id) return;
+        const existing = deviceById(id);
+        if (existing && existing.status === 'issued') {
+          skipped.push(id + ' — на руках у сотрудника');
+          return;
+        }
+        if (existing && deviceAt(existing.locker, existing.row, existing.col) === existing) {
+          skipped.push(id + ' — уже в ячейке ' + cellText(existing.row, existing.col));
+          return;
+        }
+        const free = freeCells();
+        if (!free.length) {
+          errors.push(id + ' — нет свободных ячеек');
+          return;
+        }
+        const c = free[0];
+        const res = upsertDevice({
+          id: id,
+          model: p[1] || (defaults && defaults.model) || (existing ? existing.model : '') || 'Без модели',
+          kind: p[2] || (defaults && defaults.kind) || (existing ? existing.kind : 'other') || 'other',
+          locker: c.locker,
+          row: c.row,
+          col: c.col,
+          status: 'in_stock',
+          employeeId: existing ? existing.employeeId : '',
+          note: (existing && existing.note) || (defaults && defaults.note) || ''
+        });
+        if (res.ok) {
+          added.push(id);
+          log.push(id + ' → Шкаф ' + c.locker + ' ' + cellText(c.row, c.col));
+        } else {
+          errors.push(id + ' — ' + res.errors.join('; '));
+        }
+      });
+    addLog('add', 'Массовая загрузка списком: загружено ' + added.length +
+      (skipped.length ? ', пропущено ' + skipped.length : '') +
+      (errors.length ? ', ошибок ' + errors.length : ''), '—', '—');
+    save();
+    return { added: added, skipped: skipped, errors: errors, log: log };
+  }
+
+  /* массовое изъятие списком ID */
+  function bulkSeize(listText) {
+    const done = [];
+    const errors = [];
+    String(listText || '')
+      .split(/[\r\n,]+/)
+      .forEach(function (line) {
+        const id = norm(line);
+        if (!id) return;
+        const dev = deviceById(id);
+        if (!dev) {
+          errors.push(id + ' — не найдено');
+          return;
+        }
+        if (dev.status === 'seized') {
+          errors.push(id + ' — уже изъято');
+          return;
+        }
+        const res = seizeDevice(id);
+        if (res.ok) done.push(id);
+        else errors.push(id + ' — ' + res.errors.join('; '));
+      });
+    addLog('seize', 'Массовое изъятие списком: изъято ' + done.length + (errors.length ? ', ошибок ' + errors.length : ''), '—', '—');
+    save();
+    return { done: done, errors: errors };
+  }
+
+  /* изъять всё из шкафа */
+  function seizeLocker(locker) {
+    const done = [];
+    locker = parseInt(locker, 10);
+    ROWS.forEach(function (row) {
+      COLS.forEach(function (col) {
+        const d = deviceAt(locker, row, col);
+        if (d && d.status !== 'seized') {
+          const res = seizeDevice(d.id);
+          if (res.ok) done.push(d.id);
+        }
+      });
+    });
+    addLog('seize', 'Массовое изъятие: шкаф ' + locker + ' — изъято ' + done.length + ' устройств', '—', '—');
+    save();
+    return { done: done, errors: [] };
   }
 
   /* ------------------ ротация ------------------ */
@@ -957,12 +1040,21 @@
     upsertEmployee: upsertEmployee,
     removeEmployee: removeEmployee,
     actor: actor,
-    operatorById: operatorById,
-    upsertOperator: upsertOperator,
-    removeOperator: removeOperator,
-    isAdmin: isAdmin,
-    addAdminId: addAdminId,
-    removeAdminId: removeAdminId,
+    ROLES: ROLES,
+    userById: userById,
+    upsertUser: upsertUser,
+    removeUser: removeUser,
+    setUserRole: setUserRole,
+    roleLabel: roleLabel,
+    isAdminUser: isAdminUser,
+    canManageAccess: canManageAccess,
+    lockerStats: lockerStats,
+    deviceStats: deviceStats,
+    employeeStats: employeeStats,
+    bulkLoad: bulkLoad,
+    bulkSeize: bulkSeize,
+    seizeLocker: seizeLocker,
+    isAdmin: isAdminUser,
     updateSettings: updateSettings,
     rotate: rotate,
     stats: stats,
