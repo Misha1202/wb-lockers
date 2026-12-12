@@ -219,6 +219,11 @@ body {
 .stat-chip--warn { border-color: rgba(255,194,77,0.45); color: #ffd479; }
 .stat-chip--bad { border-color: rgba(255,92,122,0.5); color: #ff8fa3; }
 
+/* экран закрыт, пока не вошли по бейджу: кроме окна входа — ничего не видно */
+body.is-locked .layout,
+body.is-locked .topbar-center,
+body.is-locked .topbar-right { display: none !important; }
+
 .live-chip { letter-spacing: 0.06em; text-transform: uppercase; font-size: 11px; }
 .live-dot {
   width: 8px; height: 8px; border-radius: 50%;

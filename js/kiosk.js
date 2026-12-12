@@ -142,18 +142,13 @@
   const SHIFT_KEY = 'wb_lockers_shift';
   const shift = { operator: null, startedAt: null };
 
+  /* окно всегда стартует закрытым: пока бейдж не отсканирован — ничего не видно.
+     Даже после перезагрузки страницы/браузера сначала бейдж, потом работа. */
   function loadShift() {
-    try {
-      const raw = localStorage.getItem(SHIFT_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.operator) {
-          shift.operator = parsed.operator;
-          shift.startedAt = parsed.startedAt;
-          window.WB_OPERATOR = parsed.operator.name + ' (бейдж ' + parsed.operator.id + ')';
-        }
-      }
-    } catch (e) { /* noop */ }
+    shift.operator = null;
+    shift.startedAt = null;
+    window.WB_OPERATOR = '—';
+    saveShift();
   }
 
   function saveShift() {
@@ -270,6 +265,8 @@
   function renderShiftUI() {
     const gate = $('shiftGate');
     const chip = $('shiftChip');
+    /* экран закрыт, пока не вошли по бейджу: видно только окно входа */
+    document.body.classList.toggle('is-locked', !shift.operator);
     if (shift.operator) {
       gate.hidden = true;
       chip.hidden = false;
@@ -1048,7 +1045,6 @@
       UI.toast('Смена открыта', 'Добро пожаловать, ' + op.name);
       resetFlow();
     });
-    $('shiftAdminBtn').addEventListener('click', () => $('btnAdmin').click());
     setTimeout(() => {
       if (!$('shiftGate').hidden) $('shiftInput').focus();
     }, 120);
