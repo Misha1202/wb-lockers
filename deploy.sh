@@ -31,20 +31,35 @@ else
   git push -u origin "$BRANCH"
 fi
 
-echo "▸ Включаю GitHub Pages"
-gh api "repos/$OWNER/$REPO_NAME/pages" -X POST \
-  -f "source[branch]=$BRANCH" -f "source[path]=/" >/dev/null 2>&1 ||
+# ------------------------------------------------------------
+# Сайт НЕ публикуется в интернет: киоск работает в локальной сети
+# офиса (start-kiosk.bat + kiosk-mode.bat). Публичный доступ
+# включается только осознанно:  PUBLISH_SITE=1 ./deploy.sh
+# (например, позже — за Cloudflare Access с собственным доменом).
+# ------------------------------------------------------------
+if [ "${PUBLISH_SITE:-0}" = "1" ]; then
+  echo "▸ Включаю GitHub Pages"
+  gh api "repos/$OWNER/$REPO_NAME/pages" -X POST \
+    -f "source[branch]=$BRANCH" -f "source[path]=/" >/dev/null 2>&1 ||
   gh api "repos/$OWNER/$REPO_NAME/pages" -X PUT \
     -f "source[branch]=$BRANCH" -f "source[path]=/" >/dev/null
 
-echo "▸ Ожидаю публикацию..."
-for i in $(seq 1 20); do
-  STATUS="$(gh api "repos/$OWNER/$REPO_NAME/pages" --jq '.status' 2>/dev/null || echo building)"
-  if [ "$STATUS" = "built" ]; then
-    break
-  fi
-  sleep 6
-done
+  echo "▸ Ожидаю публикацию..."
+  for i in $(seq 1 20); do
+    STATUS="$(gh api "repos/$OWNER/$REPO_NAME/pages" --jq '.status' 2>/dev/null || echo building)"
+    if [ "$STATUS" = "built" ]; then
+      break
+    fi
+    sleep 6
+  done
 
-URL="$(gh api "repos/$OWNER/$REPO_NAME/pages" --jq '.html_url')"
-echo "▸ Готово: $URL"
+  URL="$(gh api "repos/$OWNER/$REPO_NAME/pages" --jq '.html_url')"
+  echo "▸ Готово: $URL"
+else
+  if gh api "repos/$OWNER/$REPO_NAME/pages" >/dev/null 2>&1; then
+    echo "⚠ Код запушен. GitHub Pages всё ещё включён — публичный адрес открыт."
+    echo "  Закрыть сайт: ./close-site.sh"
+  else
+    echo "▸ Готово: код в репозитории, сайт не публикуется (работа в локальной сети)"
+  fi
+fi
