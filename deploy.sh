@@ -12,6 +12,9 @@ echo "▸ Пользователь: $OWNER"
 
 cd "$(dirname "$0")"
 
+# пусть git использует авторизацию gh (GH_TOKEN или gh auth login)
+gh auth setup-git >/dev/null 2>&1 || true
+
 if [ ! -d .git ]; then
   git init -b "$BRANCH"
 fi
