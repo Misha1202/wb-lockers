@@ -92,6 +92,7 @@
     saveShift();
     WB.addLog('shift', 'Вход в смену: ' + op.name + ' (бейдж ' + op.id + ')', '—', '—');
     renderShiftUI();
+    notifyShift();
   }
 
   function shiftLogout() {
@@ -104,6 +105,14 @@
     window.WB_OPERATOR = '—';
     saveShift();
     renderShiftUI();
+    notifyShift();
+  }
+
+  /* окно работает под одним бейджем: сообщаем админ-панели об изменениях смены */
+  function notifyShift() {
+    try {
+      window.dispatchEvent(new CustomEvent('wb:shift', { detail: { operator: shift.operator } }));
+    } catch (e) { /* noop */ }
   }
 
   function renderShiftUI() {

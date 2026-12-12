@@ -40,10 +40,14 @@
     $('btnLogout').innerHTML = ICONS.get('logout', 19) + ' Выйти';
 
     const saved = sessionStorage.getItem('wb_lockers_admin');
-    if (saved && WB.isAdminUser(saved)) {
+    const cur = window.WBShift ? window.WBShift.current() : null;
+    if (saved && WB.isAdminUser(saved) && (!cur || cur.id === saved)) {
       adminUser = WB.userById(saved);
+      /* единая идентичность окна: если смена закрыта — открываем её на этого же бейджа */
+      if (!cur && window.WBShift) window.WBShift.login(adminUser);
       showShell();
     } else {
+      if (saved && cur && cur.id !== saved) sessionStorage.removeItem('wb_lockers_admin');
       $('adminLogin').hidden = false;
       $('adminShell').hidden = true;
       setTimeout(() => $('adminIdInput').focus(), 80);
@@ -52,6 +56,8 @@
 
   function closeAdmin() {
     $('adminSection').hidden = true;
+    $('adminShell').hidden = true;
+    $('adminLogin').hidden = false;
     document.body.style.overflow = '';
   }
 
@@ -1552,6 +1558,21 @@
     $('btnAdminHome').addEventListener('click', closeAdmin);
     $('adminBackBtn').addEventListener('click', closeAdmin);
 
+    /* единая идентичность окна: смена управляет админ-панелью */
+    window.addEventListener('wb:shift', (ev) => {
+      if (!adminUser) return;
+      const op = ev.detail && ev.detail.operator;
+      const panelOpen = $('adminSection') && !$('adminSection').hidden;
+      if (!panelOpen) return;
+      if (!op) {
+        closeAdmin();
+        UI.toast('Смена завершена', 'Админ-панель закрыта — чтобы продолжить, войдите по бейджу');
+      } else if (op.id !== adminUser.id) {
+        closeAdmin();
+        UI.toast('Бейдж смены изменился', 'Панель закрыта — войдите заново под нужным бейджем');
+      }
+    });
+
     $('btnLogout').addEventListener('click', () => {
       adminUser = null;
       window.__WB_OPERATOR = window.WBShift && window.WBShift.current() ? window.WB_OPERATOR : '—';
@@ -1566,10 +1587,25 @@
       const val = $('adminIdInput').value.trim();
       if (!val) return;
       const u = WB.userById(val);
+      const cur = window.WBShift ? window.WBShift.current() : null;
+
+      /* одно окно — один бейдж: панель открывается бейджем участника текущей смены */
+      if (u && WB.isAdminUser(u.id) && cur && cur.id !== u.id) {
+        $('adminIdInput').value = '';
+        const wrap = $('adminIdWrap');
+        wrap.classList.remove('shake');
+        void wrap.offsetWidth;
+        wrap.classList.add('shake');
+        UI.toast('Другой бейдж в этом окне', 'Сейчас работает смена: ' + cur.name + ' (бейдж ' + cur.id +
+          '). Сначала завершите смену кнопкой «Смена» в шапке, чтобы войти под другим бейджем', true);
+        return;
+      }
+
       if (u && WB.isAdminUser(u.id)) {
         adminUser = u;
         sessionStorage.setItem('wb_lockers_admin', u.id);
         $('adminIdInput').value = '';
+        if (!cur && window.WBShift) window.WBShift.login(u);
         UI.toast('Доступ разрешён', u.name + ' · ' + WB.roleLabel(u.role));
         showShell();
         if (tab === 'access' && !canManage()) tab = 'overview';
