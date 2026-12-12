@@ -1,22 +1,33 @@
 /* ============================================================
-   WB Lockers — Google Apps Script для Google Таблицы
+   WB Lockers — Google Apps Script для Google Таблицы (v2)
    ------------------------------------------------------------
-   Как подключить:
-   1. Создайте Google Таблицу (например, «WB Lockers»).
-   2. Расширения → Apps Script. Удалите шаблон и вставьте этот код.
-   3. Deploy → New deployment → Web app:
+   Подключение:
+   1. Откройте Google Таблицу → Расширения → Apps Script.
+   2. Полностью замените код этим файлом и сохраните (Ctrl+S).
+   3. Deploy → Manage deployments → (карандаш) → Version: New
+      version → Deploy.  ВАЖНО: без новой версии изменения не
+      подхватятся боевым URL!
+   4. Deploy → New deployment (если ещё нет) → Web app:
         Execute as:      Me
         Who has access:  Anyone
-   4. Скопируйте URL вида https://script.google.com/macros/s/.../exec
-      и вставьте его в админ-панели WB Lockers → «Google Таблицы».
-   5. Нажмите «Проверить связь» и «Синхронизировать справочник».
+      URL вида https://script.google.com/macros/s/.../exec
+      вставьте в WB Lockers → «Google Таблицы».
 
-   В таблице появятся три листа:
-     • «Журнал»     — каждая выдача / сдача / ротация / изменение;
-     • «Устройства» — полный справочник: ID, модель, шкаф, ячейка,
-                      статус, сотрудник, даты ротации (где что лежит);
-     • «Сотрудники» — ФИО, должность, закреплённые устройства.
+   Листы, которые создаёт скрипт:
+     • «Журнал»     — каждая операция (append-only);
+     • «Устройства» — справочник «где что лежит»;
+     • «Сотрудники» — кто чем владеет.
+
+   Скрипт устойчив к ручным запускам: если doPost вызван кнопкой
+   «Выполнить» (без объекта события e), он не падает, а пишет
+   тестовую строку в журнал.
    ============================================================ */
+
+function json_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
 
 function logSheet_(ss) {
   const sh = ss.getSheetByName('Журнал') || ss.insertSheet('Журнал');
@@ -30,44 +41,65 @@ function logSheet_(ss) {
   return sh;
 }
 
+/* POST от WB Lockers: { action: 'log' | 'sync' | 'ping', ... } */
 function doPost(e) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const data = JSON.parse(e.postData.contents);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  if (data.action === 'log') {
-    /* журнал операций: append-only */
-    const sh = logSheet_(ss);
-    (data.rows || []).forEach(function (row) {
-      sh.appendRow(row.map(function (v) { return v === undefined || v === null ? '' : v; }));
-    });
+    /* ручной запуск из редактора — объект события отсутствует */
+    if (!e || !e.postData) {
+      logSheet_(ss).appendRow([
+        new Date(), 'Тестовый запуск', '—', '—', '—', '—', '—', '—',
+        'Apps Script', 'doPost запущен вручную из редактора — это нормально'
+      ]);
+      return json_({ ok: true, note: 'Тестовый запуск без события — строка записана в журнал' });
+    }
 
-  } else if (data.action === 'sync') {
-    /* полный справочник «где что и у кого» */
-    const dev = ss.getSheetByName('Устройства') || ss.insertSheet('Устройства');
-    dev.clear();
-    (data.devices || []).forEach(function (row) { dev.appendRow(row); });
-    dev.setFrozenRows(1);
+    const data = JSON.parse(e.postData.contents || '{}');
 
-    const emp = ss.getSheetByName('Сотрудники') || ss.insertSheet('Сотрудники');
-    emp.clear();
-    (data.employees || []).forEach(function (row) { emp.appendRow(row); });
-    emp.setFrozenRows(1);
+    if (data.action === 'log') {
+      /* журнал операций */
+      const sh = logSheet_(ss);
+      (data.rows || []).forEach(function (row) {
+        sh.appendRow((row || []).map(function (v) {
+          return v === undefined || v === null ? '' : v;
+        }));
+      });
 
-  } else if (data.action === 'ping') {
-    /* проверка связи — фиксируем в журнале */
-    logSheet_(ss).appendRow([
-      new Date(), 'Проверка связи', '—', '—', '—', '—', '—', '—',
-      'WB Lockers', 'Таблица подключена к системе учёта'
-    ]);
+    } else if (data.action === 'sync') {
+      /* полный справочник «где что и у кого» */
+      const dev = ss.getSheetByName('Устройства') || ss.insertSheet('Устройства');
+      dev.clear();
+      (data.devices || []).forEach(function (row) { dev.appendRow(row); });
+      dev.setFrozenRows(1);
+
+      const emp = ss.getSheetByName('Сотрудники') || ss.insertSheet('Сотрудники');
+      emp.clear();
+      (data.employees || []).forEach(function (row) { emp.appendRow(row); });
+      emp.setFrozenRows(1);
+
+    } else if (data.action === 'ping') {
+      logSheet_(ss).appendRow([
+        new Date(), 'Проверка связи', '—', '—', '—', '—', '—', '—',
+        'WB Lockers', 'Таблица подключена к системе учёта'
+      ]);
+    }
+
+    return json_({ ok: true, ts: new Date().toISOString() });
+
+  } catch (err) {
+    /* ошибки не роняем молча — пишем в журнал и отвечаем ok:false */
+    try {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      logSheet_(ss).appendRow([
+        new Date(), 'Ошибка скрипта', '—', '—', '—', '—', '—', '—',
+        'Apps Script', String(err)
+      ]);
+    } catch (ignore) { /* таблица недоступна */ }
+    return json_({ ok: false, error: String(err) });
   }
-
-  return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, ts: new Date().toISOString() }))
-    .setMimeType(ContentService.MimeType.JSON);
 }
 
 function doGet() {
-  return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: 'WB Lockers' }))
-    .setMimeType(ContentService.MimeType.JSON);
+  return json_({ ok: true, service: 'WB Lockers' });
 }

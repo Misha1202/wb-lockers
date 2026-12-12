@@ -198,6 +198,7 @@
     bindStage();
     updateCells();
     focusScanner();
+    revealTarget();
   }
 
   function demoHintHtml() {
@@ -220,6 +221,7 @@
       '<h1 class="stage-title">Отсканируйте <span class="grad">бейдж или устройство</span></h1>' +
       '<p class="stage-sub">Одно окно на выдачу и сдачу. Скан бейджа сотрудника — покажем, откуда взять оборудование. ' +
       'Скан устройства — покажем, куда его вернуть.</p>' +
+      stepsHtml('scan') +
       '<form class="scan-form" id="formScan" autocomplete="off">' +
       '<div class="input-wrap" id="wrapScan">' + ICONS.get('badge', 20) +
       '<input class="scan-input" id="inputScan" placeholder="ID сотрудника или устройства" spellcheck="false">' +
@@ -271,19 +273,69 @@
     const e = flow.employee;
     if (!e) return '';
     const initials = e.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+    const devices = WB.devicesOfEmployee(e.id);
+    const chips = devices.length
+      ? '<div class="chips" style="justify-content:flex-start; margin-top:12px">' +
+        devices.map((d) => {
+          const rot = WB.daysLeft(d.dueAt);
+          const sel = flow.device && d.id === flow.device.id;
+          return (
+            '<button class="chip chip-btn' + (sel ? ' is-selected' : '') + (d.status !== 'in_stock' ? ' chip--warn' : '') + '" type="button" data-dev="' + esc(d.id) + '">' +
+            ICONS.forKind(d.kind, 15) + ' <b>' + esc(d.model) + '</b> · ' + WB.cellText(d.row, d.col) +
+            (d.status === 'issued' ? ' · на руках' : d.status === 'repair' ? ' · ремонт' : rot < 0 ? ' · ротация просрочена' : '') +
+            '</button>'
+          );
+        }).join('') +
+        '</div>'
+      : '';
     return (
+      '<div class="emp-wrap">' +
       '<div class="emp-card">' +
       '<div class="emp-avatar">' + esc(initials) + '</div>' +
       '<div class="emp-meta"><div class="emp-name">' + esc(e.name) + '</div>' +
       '<div class="emp-role">' + esc([e.role, e.team ? 'команда ' + e.team : '', 'ID ' + e.id].filter(Boolean).join(' · ')) + '</div></div>' +
       '<button class="btn btn--ghost btn--sm" id="btnReset" type="button">Сброс</button>' +
+      '</div>' + chips + '</div>'
+    );
+  }
+
+  /* полоса-указатель шагов сценария */
+  function stepsHtml(stage) {
+    const items = [
+      { label: 'Скан', icon: 'badge' },
+      { label: 'Ячейка', icon: 'grid' },
+      { label: 'Готово', icon: 'check' }
+    ];
+    const active = stage === 'scan' ? 0 : stage === 'cell' ? 1 : 2;
+    return (
+      '<div class="steps">' +
+      items.map((it, i) =>
+        '<div class="step' + (i < active ? ' is-done' : '') + (i === active ? ' is-active' : '') + '">' +
+        '<span class="step-dot">' + ICONS.get(i < active ? 'check' : it.icon, 13) + '</span>' + it.label +
+        '</div>' +
+        (i < items.length - 1 ? '<div class="step-line' + (i < active ? ' is-done' : '') + '"></div>' : '')
+      ).join('') +
       '</div>'
     );
+  }
+
+  /* прокрутка карты к целевой ячейке */
+  function revealTarget() {
+    if (!flow.device) return;
+    const el = cellEls[flow.device.locker + flow.device.row + flow.device.col];
+    if (el && el.scrollIntoView) {
+      try {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      } catch (e) {
+        el.scrollIntoView();
+      }
+    }
   }
 
   function tplTake() {
     return (
       '<div class="stage">' +
+      stepsHtml('cell') +
       empCardHtml() +
       targetBoxHtml(flow.device, 'Возьмите устройство из ячейки', 'После сканирования устройства ячейка освободится, операция попадёт в журнал и уйдёт в Google Таблицу') +
       '<form class="scan-form" id="formDevice" autocomplete="off">' +
@@ -300,6 +352,7 @@
   function tplReturn() {
     return (
       '<div class="stage">' +
+      stepsHtml('cell') +
       targetBoxHtml(flow.device, 'Верните устройство в ячейку', 'Положите устройство в указанную ячейку и подтвердите сканом или кнопкой') +
       '<form class="scan-form" id="formDevice" autocomplete="off">' +
       '<div class="input-wrap" id="wrapDevice">' + ICONS.get('scan', 20) +
@@ -344,6 +397,19 @@
 
     const btnReturnConfirm = $('btnReturnConfirm');
     if (btnReturnConfirm) btnReturnConfirm.addEventListener('click', doReturn);
+
+    /* быстрый выбор устройства из карточки сотрудника */
+    $('stagePanel').querySelectorAll('.chip-btn[data-dev]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dev = WB.deviceById(btn.dataset.dev);
+        if (!dev || !flow.employee) return;
+        if (dev.status !== 'in_stock') {
+          UI.toast('Устройство недоступно', dev.status === 'issued' ? 'Оно уже числится на руках — сначала сдача' : 'Устройство в ремонте', true);
+          return;
+        }
+        startTake(dev, flow.employee);
+      });
+    });
   }
 
   function focusScanner() {
@@ -565,7 +631,8 @@
     showSuccess({
       title: 'Устройство сдано',
       sub: dev.model + ' · ' + dev.id + '<br>Ячейка ' + WB.cellText(dev.row, dev.col) + ' (Шкаф ' + dev.locker + ')' +
-        (dev.employeeId ? '<br>Закреплён за: ' + esc((WB.employeeById(dev.employeeId) || {}).name || dev.employeeId) : '')
+        (dev.employeeId ? '<br>Закреплён за: ' + esc((WB.employeeById(dev.employeeId) || {}).name || dev.employeeId) : ''),
+      btnText: 'На главный экран'
     });
   }
 
@@ -577,6 +644,7 @@
     $('successIcon').innerHTML = ICONS.get(opts.error ? 'cross' : 'checkBig', 52);
     $('successTitle').innerHTML = esc(opts.title);
     $('successSub').innerHTML = opts.sub || '';
+    $('successBtn').innerHTML = esc(opts.btnText || 'Новый скан') + ' ' + ICONS.get('arrow', 16);
 
     const burst = $('successBurst');
     burst.innerHTML = Array.from({ length: 22 })

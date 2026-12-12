@@ -61,9 +61,16 @@
   }
 
   function renderNav() {
+    const counts = {
+      devices: WB.state.devices.length,
+      employees: WB.state.employees.length,
+      logs: WB.state.logs.length
+    };
     $('adminNav').innerHTML = TABS.map(
       (t) => '<button class="nav-btn' + (t.id === tab ? ' is-active' : '') + '" type="button" data-tab="' + t.id + '">' +
-        ICONS.get(t.icon, 19) + ' ' + t.label + '</button>'
+        ICONS.get(t.icon, 19) + ' ' + t.label +
+        (counts[t.id] !== undefined ? '<span class="nav-count">' + counts[t.id] + '</span>' : '') +
+        '</button>'
     ).join('');
     $('adminNav').querySelectorAll('.nav-btn').forEach((btn) =>
       btn.addEventListener('click', () => {
@@ -529,30 +536,34 @@
   /* ----- Google Таблицы ----- */
   const APPS_SCRIPT_SNIPPET =
     'function doPost(e) {\n' +
-    '  const ss = SpreadsheetApp.getActiveSpreadsheet();\n' +
-    '  const data = JSON.parse(e.postData.contents);\n' +
+    '  try {\n' +
+    '    const data = JSON.parse((e && e.postData && e.postData.contents) || "{}");\n' +
+    '    const ss = SpreadsheetApp.getActiveSpreadsheet();\n' +
     '\n' +
-    '  if (data.action === "log") {\n' +
-    '    const sh = ss.getSheetByName("Журнал") || ss.insertSheet("Журнал");\n' +
-    '    if (sh.getLastRow() === 0) {\n' +
-    '      sh.appendRow(["Дата","Операция","Устройство","Модель","Шкаф","Ячейка",\n' +
-    '        "Сотрудник","ID сотрудника","Оператор","Комментарий"]);\n' +
-    '      sh.setFrozenRows(1);\n' +
+    '    if (data.action === "log") {\n' +
+    '      const sh = ss.getSheetByName("Журнал") || ss.insertSheet("Журнал");\n' +
+    '      if (sh.getLastRow() === 0) {\n' +
+    '        sh.appendRow(["Дата","Операция","Устройство","Модель","Шкаф","Ячейка",\n' +
+    '          "Сотрудник","ID сотрудника","Оператор","Комментарий"]);\n' +
+    '        sh.setFrozenRows(1);\n' +
+    '      }\n' +
+    '      (data.rows || []).forEach(function (r) { sh.appendRow(r); });\n' +
+    '    } else if (data.action === "sync") {\n' +
+    '      const dev = ss.getSheetByName("Устройства") || ss.insertSheet("Устройства");\n' +
+    '      dev.clear();\n' +
+    '      (data.devices || []).forEach(function (r) { dev.appendRow(r); });\n' +
+    '      dev.setFrozenRows(1);\n' +
+    '      const emp = ss.getSheetByName("Сотрудники") || ss.insertSheet("Сотрудники");\n' +
+    '      emp.clear();\n' +
+    '      (data.employees || []).forEach(function (r) { emp.appendRow(r); });\n' +
+    '      emp.setFrozenRows(1);\n' +
     '    }\n' +
-    '    (data.rows || []).forEach(function (r) { sh.appendRow(r); });\n' +
-    '  } else if (data.action === "sync") {\n' +
-    '    const dev = ss.getSheetByName("Устройства") || ss.insertSheet("Устройства");\n' +
-    '    dev.clear();\n' +
-    '    (data.devices || []).forEach(function (r) { dev.appendRow(r); });\n' +
-    '    dev.setFrozenRows(1);\n' +
-    '    const emp = ss.getSheetByName("Сотрудники") || ss.insertSheet("Сотрудники");\n' +
-    '    emp.clear();\n' +
-    '    (data.employees || []).forEach(function (r) { emp.appendRow(r); });\n' +
-    '    emp.setFrozenRows(1);\n' +
+    '    return ContentService.createTextOutput(JSON.stringify({ ok: true }))\n' +
+    '      .setMimeType(ContentService.MimeType.JSON);\n' +
+    '  } catch (err) {\n' +
+    '    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(err) }))\n' +
+    '      .setMimeType(ContentService.MimeType.JSON);\n' +
     '  }\n' +
-    '\n' +
-    '  return ContentService.createTextOutput(JSON.stringify({ ok: true }))\n' +
-    '    .setMimeType(ContentService.MimeType.JSON);\n' +
     '}';
 
   function tabGSheet() {

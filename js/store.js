@@ -13,6 +13,10 @@
 
   const STORAGE_KEY = 'wb_lockers_v1';
 
+  /* подключённый Google Apps Script Web App (лист: WB Lockers) */
+  const DEFAULT_GS_URL =
+    'https://script.google.com/macros/s/AKfycbxx7G-cHx3Rl5c7lq8b644NLeH-mVQZNnBtpgiGwItZXHfSKzGdHvpjaN5GP4gOAUoL/exec';
+
   const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
   const COLS = Array.from({ length: 12 }, (_, i) => i + 1);
   const LOCKERS = [1, 2];
@@ -189,8 +193,8 @@
         rotationDays: rotationDays,
         autoResetSec: 10,
         gsheet: {
-          url: '',
-          enabled: false,
+          url: DEFAULT_GS_URL,
+          enabled: true,
           logOps: true,
           syncInventory: true,
           lastSync: null,
@@ -292,6 +296,11 @@
     if (!st.settings) st.settings = seed().settings;
     if (!st.settings.gsheet) {
       st.settings.gsheet = { url: '', enabled: false, logOps: true, syncInventory: true, lastSync: null, lastResult: '' };
+    }
+    /* подключаем шлюз по умолчанию, если он ещё не настроен */
+    if (!st.settings.gsheet.url) {
+      st.settings.gsheet.url = DEFAULT_GS_URL;
+      st.settings.gsheet.enabled = true;
     }
     if (!Array.isArray(st.employees)) st.employees = [];
     if (!Array.isArray(st.devices)) st.devices = [];
@@ -702,6 +711,7 @@
   global.WB = {
     ROWS: ROWS,
     COLS: COLS,
+    DEFAULT_GS_URL: DEFAULT_GS_URL,
     LOCKERS: LOCKERS,
     CELLS_PER_ROW: CELLS_PER_ROW,
     DEVICES_PER_CELL: DEVICES_PER_CELL,

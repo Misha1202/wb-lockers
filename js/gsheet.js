@@ -50,12 +50,11 @@
   let flushing = false;
 
   function endpoint() {
-    return (cfg().url || '').trim();
+    return (cfg().url || WB.DEFAULT_GS_URL || '').trim();
   }
 
   function enabled() {
-    const c = cfg();
-    return !!(c.enabled && c.url && c.url.indexOf('script.google.com') > -1);
+    return !!(cfg().enabled && endpoint().indexOf('script.google.com') > -1);
   }
 
   async function post(payload) {
@@ -69,7 +68,18 @@
       redirect: 'follow'
     });
     if (!res.ok) throw new Error('Ошибка сети: HTTP ' + res.status);
-    return await res.text();
+    const text = await res.text();
+    /* Apps Script всегда отвечает HTTP 200 — смотрим поле ok в JSON */
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      parsed = null;
+    }
+    if (parsed && parsed.ok === false) {
+      throw new Error(parsed.error || 'Ошибка скрипта Google Таблицы');
+    }
+    return text;
   }
 
   /* строка журнала: [дата, операция, устройство, модель, шкаф, ячейка, сотрудник, ID сотрудника, оператор, комментарий] */
