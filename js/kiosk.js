@@ -694,9 +694,14 @@
 
   function startDeviceFlow(dev) {
     if (dev.status === 'issued') {
+      /* сдача одним сканом: сканируете бейдж, сканируете ТСД — и всё,
+         подтверждающего скана или нажатия больше не требуется */
       flow.device = dev;
       flow.employee = dev.employeeId ? WB.employeeById(dev.employeeId) : null;
       flow.step = 'return';
+      render();
+      doReturn();
+      return;
     } else if (dev.status === 'repair' || (dev.status === 'seized' && !dev.employeeId)) {
       flow.device = dev;
       flow.step = 'info';
