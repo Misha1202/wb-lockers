@@ -472,17 +472,17 @@
       '<div class="target-desc">' +
       '<div class="target-dmodel">' + ICONS.forKind(d.kind, 17) + ' <b>' + esc(d.model) + '</b> · ' + esc(d.id) + '</div>' +
       '<div class="target-dmeta">' +
-      (flow.step === 'return' ? 'Положите в ячейку и отсканируйте ТСД ещё раз' :
+      (flow.step === 'return' ? 'Положите ТСД в ячейку и отсканируйте её штрихкод' :
         flow.step === 'info' ? 'Устройство хранится в этой ячейке' :
         flow.step === 'blocked' ? 'Получено ' + WB.fmtDateTime(d.issuedAt) + ' · сначала сдайте его' :
-        'ТСД подобран автоматически (ротация) — возьмите из ячейки ' + WB.cellText(d.row, d.col) + ' и отсканируйте его') +
+        'ТСД подобран автоматически (ротация) — возьмите из ячейки и отсканируйте её штрихкод') +
       (d.dueAt && flow.step !== 'blocked' ? ' · ротация ' + (rot < 0 ? 'просрочена' : WB.fmtDate(d.dueAt)) : '') +
       (emp && flow.step !== 'blocked' ? ' · закреплён: ' + esc(emp.name) : '') +
       '</div></div>' +
       (flow.step === 'blocked'
         ? '<button class="btn btn--primary btn--sm" id="btnGoReturn">' + ICONS.get('back', 15) + ' Сдать устройство</button>'
-        : flow.step === 'return'
-        ? '<button class="btn btn--primary btn--sm" id="btnReturnConfirm">' + ICONS.get('check', 15) + ' Устройство сдано</button>'
+        : flow.step === 'take' || flow.step === 'return'
+        ? '<span class="badge badge--ok" style="font-size:13px">Штрихкод ячейки: <b>' + esc(WB.cellCode(d.locker, d.row, d.col)) + '</b></span>'
         : '') +
       '</div>'
     );
@@ -519,21 +519,21 @@
     $('stepsRail').innerHTML = stepsRailHtml(activeStep);
 
     const titles = {
-      scan: 'Отсканируйте <span class="grad">бейдж сотрудника или ТСД</span>',
+      scan: 'Отсканируйте <span class="grad">бейдж сотрудника или ячейку</span>',
       'no-devices': 'Нет свободных ТСД',
       blocked: 'Второй ТСД получить нельзя — сначала сдайте первый',
-      take: 'Возьмите устройство и <span class="grad">отсканируйте его</span>',
-      return: 'Положите устройство в ячейку и <span class="grad">подтвердите сканом</span>',
+      take: 'Возьмите устройство и <span class="grad">отсканируйте ячейку</span>',
+      return: 'Положите устройство и <span class="grad">отсканируйте ячейку</span>',
       info: 'Информация об устройстве'
     };
     $('controlTitle').innerHTML = titles[step] || titles.scan;
 
     const placeholders = {
-      scan: 'Бейдж сотрудника или ID ТСД',
-      blocked: 'Сканируйте ТСД, чтобы сдать его',
-      take: 'Сканируйте ID устройства для подтверждения',
-      return: 'Сканируйте ТСД ещё раз для подтверждения сдачи',
-      info: 'Бейдж сотрудника или ID ТСД'
+      scan: 'Бейдж сотрудника или штрихкод ячейки',
+      blocked: 'Сканируйте штрихкод ячейки, чтобы сдать',
+      take: 'Сканируйте штрихкод ячейки (например L1A03)',
+      return: 'Сканируйте штрихкод ячейки (например L1A03)',
+      info: 'Бейдж сотрудника или штрихкод ячейки'
     };
     $('inputScan').placeholder = placeholders[step] || placeholders.scan;
 
@@ -544,9 +544,9 @@
     $('controlMsg').innerHTML = flow.error
       ? '<div class="msg msg--error">' + ICONS.get('warn', 15) + ' ' + esc(flow.error) + '</div>'
       : '<div class="msg msg--hint">' + ICONS.get('info', 15) +
-        (step === 'scan' ? ' Одно поле для всех операций: бейдж сотрудника → система сама подберёт и подсветит ТСД по ротации' :
-         step === 'take' ? ' ТСД выбран автоматически: дольше всего не использовался — если в руках другое, отсканируйте нужное' :
-         step === 'return' ? ' Можно подтвердить кнопкой «Устройство сдано»' : '') +
+        (step === 'scan' ? ' Два скана на операцию: бейдж сотрудника → штрихкод ячейки. Устройство подбирает система (ротация)' :
+         step === 'take' ? ' ТСД выбран автоматически: дольше всего не использовался. Подтверждение — скан ячейки, из которой взяли' :
+         step === 'return' ? ' Последний шаг — скан той ячейки, в которую положили ТСД' : '') +
         '</div>';
 
     /* единственный сабмит: подпись меняется по шагу */
@@ -575,9 +575,6 @@
         render();
       });
     }
-
-    const btnReturnConfirm = $('btnReturnConfirm');
-    if (btnReturnConfirm) btnReturnConfirm.addEventListener('click', doReturn);
   }
 
   function focusScanner() {
@@ -629,7 +626,18 @@
   function onScan(value) {
     const dev = WB.deviceById(value);
     if (dev) {
+      /* ID устройства — только информация: выдача и сдача идут по ячейкам */
       startDeviceFlow(dev);
+      return true;
+    }
+    const cell = WB.parseCellCode(value);
+    if (cell) {
+      /* скан ячейки на главном шаге — показать, что в ней лежит */
+      const inCell = WB.deviceAt(cell.locker, cell.row, cell.col);
+      UI.toast(
+        'Ячейка ' + WB.cellCode(cell.locker, cell.row, cell.col) + ' (Шкаф ' + cell.locker + ')',
+        inCell ? inCell.model + ' · ' + inCell.id + ' · ' + WB.STATUS[inCell.status].label : 'пуста'
+      );
       return true;
     }
     /* любой другой бейдж — это сотрудник (создаётся автоматически) */
@@ -648,8 +656,9 @@
     /* правило: один сотрудник — одно ТСД */
     const held = WB.heldDeviceOf(emp.id);
     if (held) {
+      /* ТСД уже на руках — сразу сдача: скан ячейки, куда положили */
       flow.device = held;
-      flow.step = 'blocked';
+      flow.step = 'return';
       render();
       return;
     }
@@ -693,37 +702,10 @@
   }
 
   function startDeviceFlow(dev) {
-    if (dev.status === 'issued') {
-      /* сдача одним сканом: сканируете бейдж, сканируете ТСД — и всё,
-         подтверждающего скана или нажатия больше не требуется */
-      flow.device = dev;
-      flow.employee = dev.employeeId ? WB.employeeById(dev.employeeId) : null;
-      flow.step = 'return';
-      render();
-      doReturn();
-      return;
-    } else if (dev.status === 'repair' || (dev.status === 'seized' && !dev.employeeId)) {
-      flow.device = dev;
-      flow.step = 'info';
-    } else if (dev.status === 'seized') {
-      flow.device = dev;
-      flow.step = 'info';
-    } else {
-      flow.device = dev;
-      const emp = dev.employeeId ? WB.employeeById(dev.employeeId) : null;
-      if (emp) {
-        const held = WB.heldDeviceOf(emp.id);
-        if (held && held.id !== dev.id) {
-          flow.employee = emp;
-          flow.step = 'blocked';
-          render();
-          return;
-        }
-        startTake(dev, emp);
-        return;
-      }
-      flow.step = 'info';
-    }
+    /* выдача и сдача идут по ячейкам; ID устройства — лишь информация */
+    flow.device = dev;
+    flow.employee = dev.employeeId ? WB.employeeById(dev.employeeId) : null;
+    flow.step = 'info';
     render();
   }
 
@@ -772,54 +754,58 @@
     const step = flow.step;
 
     if (step === 'take' || step === 'return') {
-      const dev = WB.deviceById(value);
-      if (!dev) {
-        input.value = '';
-        fail('Устройство с ID «' + value + '» не найдено');
+      /* подтверждение операции — штрихкод той ячейки, где берут/кладут */
+      const dev = flow.device;
+      const cell = WB.parseCellCode(value);
+      input.value = '';
+      if (!cell) {
+        fail('Отсканируйте штрихкод ячейки (например ' + WB.cellCode(dev.locker, dev.row, dev.col) + '), а не «' + value + '»');
         return;
       }
-      if (step === 'return') {
-        if (dev.id !== flow.device.id) {
-          input.value = '';
-          fail('Для сдачи отсканируйте ' + flow.device.id + ', а не ' + dev.id);
+      const scanned = WB.cellCode(cell.locker, cell.row, cell.col);
+      const target = WB.cellCode(dev.locker, dev.row, dev.col);
+
+      if (step === 'take') {
+        if (scanned !== target) {
+          fail('Не та ячейка: устройство ждёт в ' + target + ', а отсканирована ' + scanned);
           return;
         }
-        input.value = '';
-        doReturn();
+        if (dev.status === 'repair') {
+          fail('Устройство ' + dev.id + ' в ремонте и не может быть выдано');
+          return;
+        }
+        if (dev.status === 'issued') {
+          fail('Устройство ' + dev.id + ' уже на руках — сначала сдача');
+          return;
+        }
+        const res = WB.issueDevice(dev.id, flow.employee.id);
+        if (!res.ok) {
+          fail(res.errors.join('. '));
+          return;
+        }
+        showSuccess({
+          title: 'Устройство выдано',
+          sub: dev.model + ' · ' + dev.id + '<br>Ячейка ' + target + ' (Шкаф ' + dev.locker + ') освобождена<br>' +
+            'Сотрудник: ' + esc(flow.employee.name) + '<br>Ротация: ' + WB.fmtDate(dev.dueAt),
+          btnText: 'Новый скан'
+        });
         return;
       }
-      /* take */
-      if (dev.id !== flow.device.id) {
-        input.value = '';
-        fail('Не то устройство: ожидалось ' + flow.device.id + ' (' + WB.cellText(flow.device.row, flow.device.col) + '), отсканировано ' + dev.id);
+
+      /* return: кладём в отсканированную ячейку; если она другая — перепривязываем */
+      const occupant = WB.deviceAt(cell.locker, cell.row, cell.col);
+      if (occupant && occupant.id !== dev.id) {
+        fail('Ячейка ' + scanned + ' занята: ' + occupant.model + ' · ' + occupant.id + ' — положите в свободную');
         return;
       }
-      if (dev.status === 'repair') {
-        input.value = '';
-        fail('Устройство ' + dev.id + ' в ремонте и не может быть выдано');
-        return;
+      if (scanned !== target) {
+        WB.moveDevice(dev.id, cell.locker, cell.row, cell.col);
       }
-      if (dev.status === 'issued') {
-        input.value = '';
-        fail('Устройство ' + dev.id + ' уже на руках — сначала сдача');
-        return;
-      }
-      const res = WB.issueDevice(dev.id, flow.employee.id);
-      input.value = '';
-      if (!res.ok) {
-        fail(res.errors.join('. '));
-        return;
-      }
-      showSuccess({
-        title: 'Устройство выдано',
-        sub: dev.model + ' · ' + dev.id + '<br>Ячейка ' + WB.cellText(dev.row, dev.col) + ' (Шкаф ' + dev.locker + ') освобождена<br>' +
-          'Сотрудник: ' + esc(flow.employee.name) + '<br>Ротация: ' + WB.fmtDate(dev.dueAt),
-        btnText: 'Новый скан'
-      });
+      doReturn();
       return;
     }
 
-    /* шаги scan / blocked / info / no-devices — любой скан обрабатываем заново */
+    /* шаги scan / info / no-devices — любой скан обрабатываем заново */
     if (onScan(value)) {
       input.value = '';
       return;
@@ -827,10 +813,10 @@
     input.value = '';
     const asUser = WB.userById(value);
     if (asUser) {
-      fail('Это бейдж пользователя Хаба (' + asUser.name + ') — рабочие операции сканируются как бейдж сотрудника склада или ID ТСД');
+      fail('Это бейдж пользователя Хаба (' + asUser.name + ') — рабочие операции сканируются как бейдж сотрудника склада или штрихкод ячейки');
       return;
     }
-    fail('Ничего не найдено: нет ни сотрудника, ни устройства с ID «' + value + '»');
+    fail('Ничего не найдено: нет ни сотрудника, ни ячейки с кодом «' + value + '»');
   }
 
   function doReturn() {
@@ -842,7 +828,7 @@
     }
     showSuccess({
       title: 'Устройство сдано',
-      sub: dev.model + ' · ' + dev.id + '<br>Ячейка ' + WB.cellText(dev.row, dev.col) + ' (Шкаф ' + dev.locker + ')' +
+      sub: dev.model + ' · ' + dev.id + '<br>Ячейка ' + WB.cellCode(dev.locker, dev.row, dev.col) + ' (Шкаф ' + dev.locker + ')' +
         (dev.employeeId ? '<br>Закреплён за: ' + esc((WB.employeeById(dev.employeeId) || {}).name || dev.employeeId) : ''),
       btnText: 'На главный экран'
     });

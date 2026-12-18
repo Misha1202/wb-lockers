@@ -1083,7 +1083,8 @@
       '</div>';
 
     return (
-      head('Ячейки', 'Загрузка ТСД в ячейки и изъятие: сканируйте или кликайте по карте') +
+      head('Ячейки', 'Загрузка ТСД в ячейки и изъятие: сканируйте или кликайте по карте',
+        '<button class="btn btn--ghost" data-act="print-cells">' + ICONS.get('sheet', 17) + ' Печать кодов ячеек</button>') +
       '<div class="form-row" style="margin-bottom:16px">' +
       '<button class="btn ' + (cellOps.mode === 'load' ? 'btn--primary' : 'btn--ghost') + '" data-act="mode-load">' + ICONS.get('upload', 17) + ' Загрузить в ячейку</button>' +
       '<button class="btn ' + (cellOps.mode === 'seize' ? 'btn--primary' : 'btn--ghost') + '" data-act="mode-seize">' + ICONS.get('warn', 17) + ' Изъять ТСД</button>' +
@@ -1363,6 +1364,70 @@
       .map((r) => r.map((c) => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';'))
       .join('\r\n');
     return { name: 'wb-lockers-otchet-za-smenu.csv', text: text };
+  }
+
+  /* ------------------ этикетки ячеек: код + штрихкод (Code39) ------------------ */
+  /* Каждая ячейка получает свой код L{шкаф}{ряд}{колонка} (L1A03) — это её
+     «имя» в работе: выдача и сдача подтверждаются сканом этой этикетки. */
+  const CODE39 = {
+    '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn', '4': 'nnnwwnnnw',
+    '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw', '8': 'wnnwnnwnn', '9': 'nnwwnnwnn',
+    A: 'wnnnnwnnw', B: 'nnwnnwnnw', C: 'wnwnnwnnn', D: 'nnnnwwnnw', E: 'wnnnwwnnn', F: 'nnwnwwnnn',
+    G: 'nnnnnwwnw', H: 'wnnnnwwnn', I: 'nnwnnwwnn', J: 'nnnnwwwnn', K: 'wnnnnnnww', L: 'nnwnnnnww',
+    M: 'wnwnnnnwn', N: 'nnnnwnnww', O: 'wnnnwnnwn', P: 'nnwnwnnwn', Q: 'nnnnnnwww', R: 'wnnnnnwwn',
+    S: 'nnwnnnwwn', T: 'nnnnwnwwn', U: 'wwnnnnnnw', V: 'nwwnnnnnw', W: 'wwwnnnnnn', X: 'nwnnwnnnw',
+    Y: 'wwnnwnnnn', Z: 'nwwnwnnnn', '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn',
+    '*': 'nwnnwnwnn', $: 'nwnwnwnnn', '/': 'nwnwnnnwn', '+': 'nwnnnwnwn', '%': 'nnnwnwnwn'
+  };
+
+  /* SVG-штрихкод Code39 для кода ячейки (печатается на этикетку) */
+  function cellCode39Svg(code) {
+    const chars = ('*' + String(code).toUpperCase() + '*').split('');
+    let x = 0;
+    let bars = '';
+    chars.forEach((ch) => {
+      const pat = CODE39[ch];
+      if (!pat) return;
+      for (let i = 0; i < 9; i++) {
+        const w = pat[i] === 'w' ? 2 : 1;
+        if (i % 2 === 0) bars += '<rect x="' + x + '" y="0" width="' + w + '" height="1"/>';
+        x += w;
+      }
+      x += 1; /* межсимвольный интервал */
+    });
+    return '<svg viewBox="0 0 ' + x + ' 1" preserveAspectRatio="none" ' +
+      'style="width:34mm; height:11mm" shape-rendering="crispEdges" fill="#000">' + bars + '</svg>';
+  }
+
+  function printCellLabels() {
+    const pages = WB.LOCKERS.map((locker) => {
+      const labels = [];
+      WB.ROWS.forEach((row) => {
+        WB.COLS.forEach((col) => {
+          const code = WB.cellCode(locker, row, col);
+          labels.push(
+            '<div class="cell-label">' +
+            '<div class="cell-label-code">' + esc(code) + '</div>' +
+            '<div class="cell-label-sub">Шкаф ' + locker + ' · ' + WB.cellText(row, col) + '</div>' +
+            cellCode39Svg(code) +
+            '</div>'
+          );
+        });
+      });
+      return '<h2>Шкаф ' + locker + '</h2><div class="cell-label-grid">' + labels.join('') + '</div>';
+    }).join('<div style="page-break-before:always"></div>');
+
+    printHtml('Коды ячеек WB Lockers',
+      '<h1>Этикетки ячеек</h1>' +
+      '<p>Распечатайте и наклейте на ячейки. Скан этикетки — это действие с ячейкой (выдача или сдача).</p>' +
+      '<style>' +
+      '.cell-label-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:10px 0}' +
+      '.cell-label{border:1px dashed #999; padding:6px 8px; text-align:center; page-break-inside:avoid}' +
+      '.cell-label-code{font:700 22px/1.1 Arial; letter-spacing:1px}' +
+      '.cell-label-sub{font:11px Arial; color:#555; margin:2px 0 4px}' +
+      'h2{page-break-after:avoid; font-size:15px}' +
+      '</style>' + pages);
+    UI.toast('Этикетки готовы', 'В окне печати выберите «Сохранить как PDF» или печать');
   }
 
   function printHtml(title, bodyHtml) {
@@ -1798,6 +1863,8 @@
             UI.toast('Шкаф ' + n + ' очищен', 'Изъято устройств: ' + res.done.length);
             renderTab();
           }
+        } else if (act === 'print-cells') {
+          printCellLabels();
         } else if (act === 'gs-ping') {
           if (!GS.cfg().url) {
             UI.toast('URL не задан', 'Вставьте URL Google Apps Script Web App', true);

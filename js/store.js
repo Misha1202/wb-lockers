@@ -103,6 +103,21 @@
     return norm(row).toUpperCase() + '-' + col;
   }
 
+  /* ------------------ штрихкоды ячеек ------------------ */
+  /* У каждой ячейки свой код: L{шкаф}{ряд}{колонка} — например L1A03.
+     Код печатается на этикетку ячейки и сканируется при выдаче и сдаче:
+     скан бейджа → скан ячейки — и всё. */
+  function cellCode(locker, row, col) {
+    return 'L' + locker + norm(row).toUpperCase() + (col < 10 ? '0' + col : String(col));
+  }
+
+  function parseCellCode(text) {
+    const s = normUp(text).replace(/[^0-9A-Z]/g, '');
+    const m = s.match(/^L?([12])([A-G])(0?[1-9]|1[0-2])$/);
+    if (!m) return null;
+    return { locker: parseInt(m[1], 10), row: m[2], col: parseInt(m[3], 10) };
+  }
+
   function cellKey(locker, row, col) {
     return locker + ':' + norm(row).toUpperCase() + ':' + col;
   }
@@ -1244,6 +1259,8 @@
     fmtDateTime: fmtDateTime,
     daysLeft: daysLeft,
     cellText: cellText,
+    cellCode: cellCode,
+    parseCellCode: parseCellCode,
     cellKey: cellKey,
     parseCell: parseCell,
     addDays: addDays,
