@@ -997,6 +997,7 @@
     mode: 'load', /* load | seize */
     cell: { locker: 1, row: 'A', col: 1 },
     loaded: [],
+    pendingModel: null, /* шаг 2: выбранная модель перед сканом устройства */
     lastBound: null /* последний сканированный ТСД «ждёт» код ячейки */
   };
 
@@ -1039,9 +1040,9 @@
     const loadPanel =
       '<div class="card">' +
       '<h3 class="card-title">' + ICONS.get('upload', 18) + ' Загрузить ТСД в ячейку</h3>' +
-      '<div class="hint-box" style="margin-bottom:12px"><b>Быстрая привязка — два скана в любом порядке:</b> ' +
-      'сканируйте <b>ТСД → код ячейки (WSC####)</b> либо <b>код ячейки → ТСД</b> — устройство закреплено. ' +
-      'Можно и по-старому: выбрать ячейку карте/кнопкой и сканировать ТСДы подряд — ячейка сама переходит на следующую свободную.</div>' +
+      '<div class="hint-box" style="margin-bottom:12px"><b>Привязка — три шага:</b> ' +
+      'сканируйте <b>код ячейки (WSC####)</b> → <b>выберите модель</b> → сканируйте <b>устройство</b> — готово. ' +
+      'Для серийной загрузки можно по-старому: выбрать ячейку карте/кнопкой и сканировать ТСДы подряд — ячейка сама переходит на следующую свободную.</div>' +
       '<div class="form-grid">' +
       '<div class="field"><label class="field-label" for="loadModel">Модель (для нового ТСД)</label>' +
       '<input class="input" id="loadModel" list="modelList2" placeholder="Zebra TC52">' +
@@ -1154,6 +1155,57 @@
     });
   }
 
+  /* шаг 2 привязки: выбор модели после скана ячейки */
+  function openModelChooser(code) {
+    const models = [];
+    const push = (m) => { if (m && models.indexOf(m) === -1) models.push(m); };
+    WB.state.devices.forEach((d) => push(d.model));
+    WB.DEMO_MODELS.forEach((dm) => push(dm.model));
+
+    const cards = models.map((m) => {
+      const count = WB.state.devices.filter((d) => d.model === m).length;
+      return (
+        '<button class="model-card" type="button" data-model="' + esc(m) + '">' +
+        '<div class="model-card-icon">' + ICONS.get('td', 22) + '</div>' +
+        '<div class="model-card-name">' + esc(m) + '</div>' +
+        '<div class="model-card-meta">' + (count ? 'в базе: ' + count + ' шт.' : 'новая модель') + '</div>' +
+        '</button>'
+      );
+    }).join('');
+
+    UI.openModal(
+      'Выберите модель устройства',
+      'Шаг 2 из 3 · ячейка ' + code + ' · дальше отсканируйте устройство',
+      '<div class="model-grid">' + cards + '</div>' +
+      '<div class="form-row" style="margin-top:14px">' +
+      '<input class="input" id="pickModelCustom" placeholder="Или своя модель" style="flex:1">' +
+      '<button class="btn btn--ghost" id="pickModelCustomBtn">' + ICONS.get('plus', 17) + ' Своя модель</button>' +
+      '</div>'
+    );
+
+    const choose = (model) => {
+      cellOps.pendingModel = model;
+      const f = $('loadModel');
+      if (f) f.value = model;
+      UI.closeModal();
+      UI.toast('Модель выбрана', model + ' · шаг 3: отсканируйте устройство для ячейки ' + code);
+      const again = $('loadScan');
+      if (again) again.focus();
+    };
+
+    $('modalBody').querySelectorAll('.model-card').forEach((btn) => {
+      btn.addEventListener('click', () => choose(btn.dataset.model));
+    });
+    $('pickModelCustomBtn').addEventListener('click', () => {
+      const v = ($('pickModelCustom').value || '').trim();
+      if (!v) {
+        UI.toast('Введите модель', 'Название модели — и можно сканировать устройство', true);
+        return;
+      }
+      choose(v);
+    });
+  }
+
   function loadSubmit() {
     const input = $('loadScan');
     const id = input.value.trim();
@@ -1197,10 +1249,10 @@
         }
       }
 
-      /* просто выбрали ячейку целью: скан кода → скан ТСД */
+      /* просто выбрали ячейку целью: скан кода → выбор модели → скан ТСД */
       cellOps.cell = { locker: cellTarget.locker, row: cellTarget.row, col: cellTarget.col };
       renderTab();
-      UI.toast('Ячейка выбрана', code + ' — теперь отсканируйте ТСД, чтобы закрепить его здесь');
+      openModelChooser(code);
       const again2 = $('loadScan');
       if (again2) again2.focus();
       return;
