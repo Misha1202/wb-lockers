@@ -104,18 +104,58 @@
   }
 
   /* ------------------ штрихкоды ячеек ------------------ */
-  /* У каждой ячейки свой код: L{шкаф}{ряд}{колонка} — например L1A03.
-     Код печатается на этикетку ячейки и сканируется при выдаче и сдаче:
-     скан бейджа → скан ячейки — и всё. */
+  /* У каждой ячейки свой код строго вида WSC + 4 цифры (WSC4821).
+     Коды «случайные», но генерируются детерминированно из фиксированного
+     зерна — значит, ОДИНАКОВЫЕ на всех ПК и не требуют синхронизации:
+     любой компьютер сразу знает, какому коду какая ячейка соответствует. */
+  const CELL_CODE_SEED = 20261218;
+  let cellCodeTable = null;
+
+  function buildCellCodeTable() {
+    let s = CELL_CODE_SEED;
+    const rnd = function () {
+      s = (s * 1103515245 + 12345) % 2147483648;
+      return s / 2147483648;
+    };
+    const codes = [];
+    for (let i = 0; i < 10000; i++) codes.push(i);
+    for (let i = codes.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      const t = codes[i]; codes[i] = codes[j]; codes[j] = t;
+    }
+    const map = {};
+    const index = {};
+    let k = 0;
+    LOCKERS.forEach(function (locker) {
+      ROWS.forEach(function (row) {
+        COLS.forEach(function (col) {
+          const c = 'WSC' + String(codes[k++]).padStart(4, '0');
+          map[cellKey(locker, row, col)] = c;
+          index[c] = { locker: locker, row: row, col: col };
+        });
+      });
+    });
+    return { map: map, index: index };
+  }
+
+  function cellCodes() {
+    if (!cellCodeTable) cellCodeTable = buildCellCodeTable();
+    return cellCodeTable;
+  }
+
   function cellCode(locker, row, col) {
-    return 'L' + locker + norm(row).toUpperCase() + (col < 10 ? '0' + col : String(col));
+    return cellCodes().map[cellKey(locker, row, col)] || '';
+  }
+
+  /* строго: WSC + ровно 4 цифры. Всё остальное не ячейка */
+  function isCellCode(text) {
+    return /^WSC\d{4}$/.test(norm(text).toUpperCase());
   }
 
   function parseCellCode(text) {
-    const s = normUp(text).replace(/[^0-9A-Z]/g, '');
-    const m = s.match(/^L?([12])([A-G])(0?[1-9]|1[0-2])$/);
-    if (!m) return null;
-    return { locker: parseInt(m[1], 10), row: m[2], col: parseInt(m[3], 10) };
+    const s = norm(text).toUpperCase();
+    if (!/^WSC\d{4}$/.test(s)) return null;
+    return cellCodes().index[s] || null; /* формат верный, но такой код ячейке не выдан */
   }
 
   function cellKey(locker, row, col) {
@@ -1260,6 +1300,7 @@
     daysLeft: daysLeft,
     cellText: cellText,
     cellCode: cellCode,
+    isCellCode: isCellCode,
     parseCellCode: parseCellCode,
     cellKey: cellKey,
     parseCell: parseCell,

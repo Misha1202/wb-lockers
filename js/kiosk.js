@@ -472,17 +472,17 @@
       '<div class="target-desc">' +
       '<div class="target-dmodel">' + ICONS.forKind(d.kind, 17) + ' <b>' + esc(d.model) + '</b> · ' + esc(d.id) + '</div>' +
       '<div class="target-dmeta">' +
-      (flow.step === 'return' ? 'Положите ТСД в ячейку и отсканируйте её штрихкод' :
+      (flow.step === 'return' ? 'Положите ТСД в ячейку и отсканируйте её код (WSC####)' :
         flow.step === 'info' ? 'Устройство хранится в этой ячейке' :
         flow.step === 'blocked' ? 'Получено ' + WB.fmtDateTime(d.issuedAt) + ' · сначала сдайте его' :
-        'ТСД подобран автоматически (ротация) — возьмите из ячейки и отсканируйте её штрихкод') +
+        'ТСД подобран автоматически (ротация) — возьмите из ячейки и отсканируйте её код (WSC####)') +
       (d.dueAt && flow.step !== 'blocked' ? ' · ротация ' + (rot < 0 ? 'просрочена' : WB.fmtDate(d.dueAt)) : '') +
       (emp && flow.step !== 'blocked' ? ' · закреплён: ' + esc(emp.name) : '') +
       '</div></div>' +
       (flow.step === 'blocked'
         ? '<button class="btn btn--primary btn--sm" id="btnGoReturn">' + ICONS.get('back', 15) + ' Сдать устройство</button>'
         : flow.step === 'take' || flow.step === 'return'
-        ? '<span class="badge badge--ok" style="font-size:13px">Штрихкод ячейки: <b>' + esc(WB.cellCode(d.locker, d.row, d.col)) + '</b></span>'
+        ? '<span class="badge badge--ok" style="font-size:13px">Код ячейки: <b>' + esc(WB.cellCode(d.locker, d.row, d.col)) + '</b></span>'
         : '') +
       '</div>'
     );
@@ -519,21 +519,21 @@
     $('stepsRail').innerHTML = stepsRailHtml(activeStep);
 
     const titles = {
-      scan: 'Отсканируйте <span class="grad">бейдж сотрудника или ячейку</span>',
+      scan: 'Отсканируйте <span class="grad">бейдж сотрудника или код ячейки</span>',
       'no-devices': 'Нет свободных ТСД',
       blocked: 'Второй ТСД получить нельзя — сначала сдайте первый',
-      take: 'Возьмите устройство и <span class="grad">отсканируйте ячейку</span>',
-      return: 'Положите устройство и <span class="grad">отсканируйте ячейку</span>',
+      take: 'Возьмите устройство и <span class="grad">отсканируйте код ячейки</span>',
+      return: 'Положите устройство и <span class="grad">отсканируйте код ячейки</span>',
       info: 'Информация об устройстве'
     };
     $('controlTitle').innerHTML = titles[step] || titles.scan;
 
     const placeholders = {
-      scan: 'Бейдж сотрудника или штрихкод ячейки',
-      blocked: 'Сканируйте штрихкод ячейки, чтобы сдать',
-      take: 'Сканируйте штрихкод ячейки (например L1A03)',
-      return: 'Сканируйте штрихкод ячейки (например L1A03)',
-      info: 'Бейдж сотрудника или штрихкод ячейки'
+      scan: 'Бейдж сотрудника или код ячейки (WSC4821)',
+      blocked: 'Сканируйте код ячейки, чтобы сдать',
+      take: 'Сканируйте код ячейки (WSC4821)',
+      return: 'Сканируйте код ячейки (WSC4821)',
+      info: 'Бейдж сотрудника или код ячейки (WSC4821)'
     };
     $('inputScan').placeholder = placeholders[step] || placeholders.scan;
 
@@ -544,9 +544,9 @@
     $('controlMsg').innerHTML = flow.error
       ? '<div class="msg msg--error">' + ICONS.get('warn', 15) + ' ' + esc(flow.error) + '</div>'
       : '<div class="msg msg--hint">' + ICONS.get('info', 15) +
-        (step === 'scan' ? ' Два скана на операцию: бейдж сотрудника → штрихкод ячейки. Устройство подбирает система (ротация)' :
-         step === 'take' ? ' ТСД выбран автоматически: дольше всего не использовался. Подтверждение — скан ячейки, из которой взяли' :
-         step === 'return' ? ' Последний шаг — скан той ячейки, в которую положили ТСД' : '') +
+        (step === 'scan' ? ' Два скана на операцию: бейдж сотрудника → код ячейки (WSC####). Устройство подбирает система (ротация)' :
+         step === 'take' ? ' ТСД выбран автоматически: дольше всего не использовался. Подтверждение — скан кода ячейки, из которой взяли' :
+         step === 'return' ? ' Последний шаг — скан кода той ячейки, в которую положили ТСД' : '') +
         '</div>';
 
     /* единственный сабмит: подпись меняется по шагу */
@@ -624,27 +624,42 @@
   }
 
   function onScan(value) {
+    /* код ячейки — строго WSC + 4 цифры; всё остальное ячейкой не считается */
+    if (WB.isCellCode(value)) {
+      const cell = WB.parseCellCode(value);
+      if (!cell) {
+        fail('Код ячейки ' + String(value).toUpperCase() + ' не найден в системе — проверьте этикетку на ячейке');
+        return true;
+      }
+      const inCell = WB.deviceAt(cell.locker, cell.row, cell.col);
+      UI.toast(
+        'Ячейка ' + WB.cellCode(cell.locker, cell.row, cell.col) + ' (Шкаф ' + cell.locker + ' · ' + WB.cellText(cell.row, cell.col) + ')',
+        inCell ? inCell.model + ' · ' + inCell.id + ' · ' + WB.STATUS[inCell.status].label : 'пуста'
+      );
+      return true;
+    }
+
     const dev = WB.deviceById(value);
     if (dev) {
       /* ID устройства — только информация: выдача и сдача идут по ячейкам */
       startDeviceFlow(dev);
       return true;
     }
-    const cell = WB.parseCellCode(value);
-    if (cell) {
-      /* скан ячейки на главном шаге — показать, что в ней лежит */
-      const inCell = WB.deviceAt(cell.locker, cell.row, cell.col);
-      UI.toast(
-        'Ячейка ' + WB.cellCode(cell.locker, cell.row, cell.col) + ' (Шкаф ' + cell.locker + ')',
-        inCell ? inCell.model + ' · ' + inCell.id + ' · ' + WB.STATUS[inCell.status].label : 'пуста'
-      );
+
+    /* бейдж пользователя Хаба — не для рабочих операций */
+    const asUser = WB.userById(value);
+    if (asUser) {
+      fail('Это бейдж пользователя Хаба (' + asUser.name + ') — для рабочих операций отсканируйте бейдж сотрудника или код ячейки');
       return true;
     }
-    /* любой другой бейдж — это сотрудник (создаётся автоматически) */
-    const emp = ensureEmployee(value);
-    if (emp) {
-      startIssue(emp);
-      return true;
+
+    /* бейдж сотрудника — только цифры; карточка создаётся автоматически */
+    if (/^\d{3,12}$/.test(String(value).trim())) {
+      const emp = ensureEmployee(value);
+      if (emp) {
+        startIssue(emp);
+        return true;
+      }
     }
     return false;
   }
@@ -759,7 +774,7 @@
       const cell = WB.parseCellCode(value);
       input.value = '';
       if (!cell) {
-        fail('Отсканируйте штрихкод ячейки (например ' + WB.cellCode(dev.locker, dev.row, dev.col) + '), а не «' + value + '»');
+        fail('Отсканируйте код ячейки (WSC + 4 цифры, например ' + WB.cellCode(dev.locker, dev.row, dev.col) + '), а не «' + value + '»');
         return;
       }
       const scanned = WB.cellCode(cell.locker, cell.row, cell.col);
@@ -811,12 +826,7 @@
       return;
     }
     input.value = '';
-    const asUser = WB.userById(value);
-    if (asUser) {
-      fail('Это бейдж пользователя Хаба (' + asUser.name + ') — рабочие операции сканируются как бейдж сотрудника склада или штрихкод ячейки');
-      return;
-    }
-    fail('Ничего не найдено: нет ни сотрудника, ни ячейки с кодом «' + value + '»');
+    fail('Ошибка сканирования: «' + value + '» — это не бейдж сотрудника (только цифры) и не код ячейки (формат WSC + 4 цифры, например WSC4821)');
   }
 
   function doReturn() {
