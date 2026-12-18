@@ -996,7 +996,8 @@
   const cellOps = {
     mode: 'load', /* load | seize */
     cell: { locker: 1, row: 'A', col: 1 },
-    loaded: []
+    loaded: [],
+    lastBound: null /* последний сканированный ТСД «ждёт» код ячейки */
   };
 
   function cellsMapHtml() {
@@ -1038,8 +1039,9 @@
     const loadPanel =
       '<div class="card">' +
       '<h3 class="card-title">' + ICONS.get('upload', 18) + ' Загрузить ТСД в ячейку</h3>' +
-      '<div class="hint-box" style="margin-bottom:12px">Выберите ячейку на карте, отсканируйте ТСД — он будет закреплён за этой ячейкой. ' +
-      'Дальше ячейка переключится на следующую свободную, можно загружать подряд.</div>' +
+      '<div class="hint-box" style="margin-bottom:12px"><b>Быстрая привязка — два скана в любом порядке:</b> ' +
+      'сканируйте <b>ТСД → код ячейки (WSC####)</b> либо <b>код ячейки → ТСД</b> — устройство закреплено. ' +
+      'Можно и по-старому: выбрать ячейку карте/кнопкой и сканировать ТСДы подряд — ячейка сама переходит на следующую свободную.</div>' +
       '<div class="form-grid">' +
       '<div class="field"><label class="field-label" for="loadModel">Модель (для нового ТСД)</label>' +
       '<input class="input" id="loadModel" list="modelList2" placeholder="Zebra TC52">' +
@@ -1058,7 +1060,7 @@
       '</div></div>' +
       '<form class="scan-form" id="loadForm" autocomplete="off" style="width:100%">' +
       '<div class="input-wrap" id="wrapLoad">' + ICONS.get('scan', 20) +
-      '<input class="scan-input" id="loadScan" placeholder="Сканируйте ID ТСД" spellcheck="false"></div>' +
+      '<input class="scan-input" id="loadScan" placeholder="ID ТСД или код ячейки (WSC4821)" spellcheck="false"></div>' +
       '<button class="btn btn--primary" type="submit">Закрепить</button>' +
       '</form>' +
       (cellOps.loaded.length
@@ -1156,9 +1158,62 @@
     const input = $('loadScan');
     const id = input.value.trim();
     if (!id) return;
+
+    /* --- быстрая привязка по коду ячейки (WSC####) --- */
+    if (WB.isCellCode(id)) {
+      input.value = '';
+      const cellTarget = WB.parseCellCode(id);
+      if (!cellTarget) {
+        UI.toast('Код ячейки не найден', String(id).toUpperCase() + ' — такой ячейки нет в системе, проверьте этикетку', true);
+        return;
+      }
+      const code = WB.cellCode(cellTarget.locker, cellTarget.row, cellTarget.col);
+
+      /* недавно сканированное ТСД «ждёт» ячейку: скан ТСД → скан кода */
+      const last = cellOps.lastBound;
+      if (last && Date.now() - last.ts < 20000) {
+        const dev = WB.deviceById(last.id);
+        const clash = WB.deviceAt(cellTarget.locker, cellTarget.row, cellTarget.col);
+        if (dev && clash && clash.id !== dev.id) {
+          UI.toast('Ячейка занята', 'В ячейке ' + code + ' уже лежит ' + clash.id + ' — освободите её', true);
+          return;
+        }
+        if (dev && (dev.locker !== cellTarget.locker || dev.row !== cellTarget.row || dev.col !== cellTarget.col)) {
+          WB.moveDevice(dev.id, cellTarget.locker, cellTarget.row, cellTarget.col);
+          cellOps.loaded.unshift({
+            id: dev.id, model: dev.model,
+            cell: 'Шкаф ' + cellTarget.locker + ' · ' + WB.cellText(cellTarget.row, cellTarget.col),
+            ts: WB.fmtDateTime(WB.nowIso())
+          });
+          cellOps.lastBound = { id: dev.id, ts: Date.now() };
+          const free = WB.freeCells();
+          const next = free.find((c) => c.locker === cellTarget.locker) || free[0];
+          if (next) cellOps.cell = next;
+          UI.toast('ТСД закреплён', dev.id + ' → ячейка ' + code + ' (Шкаф ' + cellTarget.locker + ' · ' + WB.cellText(cellTarget.row, cellTarget.col) + ')');
+          renderTab();
+          const again = $('loadScan');
+          if (again) again.focus();
+          return;
+        }
+      }
+
+      /* просто выбрали ячейку целью: скан кода → скан ТСД */
+      cellOps.cell = { locker: cellTarget.locker, row: cellTarget.row, col: cellTarget.col };
+      renderTab();
+      UI.toast('Ячейка выбрана', code + ' — теперь отсканируйте ТСД, чтобы закрепить его здесь');
+      const again2 = $('loadScan');
+      if (again2) again2.focus();
+      return;
+    }
+
     const cell = cellOps.cell;
     if (!cell) {
-      UI.toast('Ячейка не выбрана', 'Кликните по ячейке на карте', true);
+      UI.toast('Ячейка не выбрана', 'Отсканируйте код ячейки (WSC####) или кликните по карте', true);
+      return;
+    }
+    if (!/^[\w\-.]{2,24}$/.test(id)) {
+      input.value = '';
+      UI.toast('Ошибка сканирования', '«' + id + '» — не ID ТСД и не код ячейки (WSC + 4 цифры)', true);
       return;
     }
     const existing = WB.deviceById(id);
@@ -1198,6 +1253,7 @@
       cell: 'Шкаф ' + res.device.locker + ' · ' + WB.cellText(res.device.row, res.device.col),
       ts: WB.fmtDateTime(WB.nowIso())
     });
+    cellOps.lastBound = { id: res.device.id, ts: Date.now() };
     input.value = '';
 
     /* авто-переход на следующую свободную ячейку */

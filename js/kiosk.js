@@ -971,6 +971,10 @@
 
   /* ------------------ инициализация ------------------ */
   function init() {
+    /* init строго одноразовый: повторный DOMContentLoaded не должен
+       сбрасывать открытую смену и перевешивать обработчики */
+    if (init._done) return;
+    init._done = true;
     $('brandMark').innerHTML = ICONS.get('logo', 25);
     $('brandSub').textContent = WB.settings().campus;
     $('scanIcon').innerHTML = ICONS.get('scan', 20);
